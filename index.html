@@ -24821,7 +24821,7 @@ function gsearchRun(){
   var cvs=(typeof cvLoad==='function')?cvLoad():[];
   var cres=cvs.filter(function(c){
     var cl=c.cliente||{};
-    var blob=((cl.nome||'')+' '+(cl.cognome||'')+' '+(cl.ragSociale||'')).toLowerCase();
+    var blob=((cl.nome||'')+' '+(cl.cognome||'')+' '+(cl.ragSociale||'')+' '+((c.buonoRec&&c.buonoRec.codice)||'')).toLowerCase();
     return blob.indexOf(q)>=0;
   });
   cres.sort(function(a,b){ return (b.createdAt||0)-(a.createdAt||0); });
@@ -44554,6 +44554,7 @@ function cvVendCard(cv){
                 +'<button onclick="event.stopPropagation();cvRecMail(\''+cv.id+'\',\''+k+'\')" style="'+st+'">\u2709\ufe0f Mail</button>'
                 +'<button onclick="event.stopPropagation();cvRecWa(\''+cv.id+'\',\''+k+'\')" style="'+st+'">\uD83D\uDCAC WhatsApp</button>'
                 +'</div>'; }).join('')))
+          +(eaIsContabilita() ? '' : cvRecBuonoRiga(cv))
           +'</div>';
       })()
       +'<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center;"><button onclick="event.stopPropagation();cvStampaById(\''+cv.id+'\',\'pre\')" style="flex:1;padding:8px;border-radius:7px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-family:inherit;font-weight:700;font-size:12px;cursor:pointer;">🖨️ Contratto iniziale</button><button onclick="event.stopPropagation();cvContrattoFinaleStampa(\''+cv.id+'\')" style="flex:1;padding:8px;border-radius:7px;border:1px solid #1a4fa0;background:#eff6ff;color:#1a4fa0;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;">🖨️ Contratto finale</button>'+cvFatturaBtn(cv)+cvEstinzBtn(cv)+_demoC+'</div>'
@@ -44986,6 +44987,82 @@ var WA_REC_MOD = {
 /* Riapre i tre pulsanti dopo che la richiesta e' gia' partita. Chiede
    conferma perche' e' l'unico modo per mandare una seconda richiesta allo
    stesso cliente, e va fatto apposta, non per sbaglio. */
+/* 29/11/2026: BUONO 20% SULLA PROSSIMA MANUTENZIONE, per mail.
+   Regalo per aver scelto Europa Auto: NESSUN collegamento con la
+   recensione, ne' nella mail ne' nel tasto (Google vieta i premi per le
+   recensioni e potrebbe eliminarle). Lo si manda a mano. Vale 12
+   mesi; il codice resta scritto nella pratica, cosi' in officina si
+   controlla che sia vero e non gia' usato. */
+var CV_BUONO_REC={ sconto:20, mesi:12 };
+function cvRecBuonoRiga(cv){
+  var b=cv && cv.buonoRec;
+  if(b && b.codice){
+    var dd=function(t){ try{ return new Date(t).toLocaleDateString('it-IT'); }catch(e){ return ''; } };
+    var scad=b.scadenza && b.scadenza<Date.now();
+    return '<div style="margin-top:6px;padding:7px 9px;border-radius:8px;background:'+(b.usato?'#f1f5f9':(scad?'#fef2f2':'#f0fdf4'))+';border:1px solid '+(b.usato?'#cbd5e1':(scad?'#fecaca':'#bbf7d0'))+';font-size:11.5px;color:#0f172a;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">'
+      +'<span>\uD83C\uDF81 Buono '+(b.sconto||20)+'% manutenzione inviato il '+dd(b.ts)+' a '+cvEsc(b.email||'')+' \u00b7 '+(b.usato?('<b>usato il '+dd(b.usato)+'</b>'):(scad?'<b style="color:#dc2626;">scaduto</b>':('valido fino al '+dd(b.scadenza))))+'</span>'
+      +(b.usato?'':'<button onclick="event.stopPropagation();cvRecBuonoUsato(\''+cv.id+'\')" style="margin-left:auto;padding:5px 9px;border-radius:7px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-family:inherit;font-weight:800;font-size:11px;cursor:pointer;">Segna usato</button>')
+      +'</div>';
+  }
+  return '<div style="display:flex;gap:6px;margin-top:6px;align-items:center;">'
+    +'<span style="flex:1;font-size:11px;color:#64748b;">Regalo al cliente</span>'
+    +'<button onclick="event.stopPropagation();cvRecBuono(\''+cv.id+'\')" style="padding:7px 12px;border-radius:8px;border:1px solid #bbf7d0;background:#f0fdf4;color:#166534;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;">\uD83C\uDF81 Buono 20% manutenzione per mail</button>'
+    +'</div>';
+}
+function cvRecBuonoSalva(id, fn){
+  var list=cvLoad(), i=-1;
+  for(var j=0;j<list.length;j++){ if(list[j].id===id){ i=j; break; } }
+  if(i<0) return null;
+  fn(list[i]); list[i].updatedAt=Date.now(); cvSave(list);
+  try{ if(typeof supaUpsert==='function') supaUpsert('preventivi', list[i]); }catch(e){}
+  try{ if(typeof cvVendRender==='function') cvVendRender(); }catch(e){}
+  return list[i];
+}
+function cvRecBuono(id){
+  var cv=cvLoad().filter(function(x){return x.id===id;})[0]; if(!cv) return;
+  if(cv.buonoRec && cv.buonoRec.codice){ alert('Il buono a questo cliente \u00e8 gi\u00e0 stato mandato.'); return; }
+  var em=String((cv.cliente&&cv.cliente.email)||'').trim();
+  if(!/.+@.+\..+/.test(em)){
+    em=String(prompt('Il cliente non ha un\u2019email nella pratica. A quale indirizzo mando il buono?','')||'').trim();
+    if(!/.+@.+\..+/.test(em)){ if(em) alert('Indirizzo email non valido.'); return; }
+  }
+  var nome=eaNomeBello((cv.cliente&&cv.cliente.nome)||'');
+  var auto=(cv.autoSnapshot&&cv.autoSnapshot.modello)||cv.autoDesc||'';
+  var targa=(cv.autoSnapshot&&cv.autoSnapshot.targa)||cv.targa||'';
+  var ora=Date.now(), sc=new Date(ora); sc.setMonth(sc.getMonth()+CV_BUONO_REC.mesi);
+  var lettere='ABCDEFGHJKLMNPQRSTUVWXYZ23456789', cod='EA20-';
+  for(var k=0;k<6;k++) cod+=lettere.charAt(Math.floor(Math.random()*lettere.length));
+  var scadTxt=sc.toLocaleDateString('it-IT');
+  if(!confirm('Mando a '+em+' il buono del '+CV_BUONO_REC.sconto+'% sulla prossima manutenzione?\n\nValido fino al '+scadTxt)) return;
+  var h='<p>Ciao '+docEsc(nome||'')+',</p>'
+    +'<p>grazie per aver scelto Europa Auto'+(auto?(' per la tua <b>'+docEsc(auto)+'</b>'):'')+'! \uD83D\uDE97 Per noi ogni cliente conta, e per questo abbiamo pensato a un piccolo regalo:</p>'
+    +'<div style="border:2px dashed #16a34a;border-radius:14px;padding:20px 18px;text-align:center;background:#f0fdf4;margin:18px 0;">'
+      +'<div style="font-size:15px;color:#166534;font-weight:700;">Buono sconto</div>'
+      +'<div style="font-size:42px;font-weight:900;color:#166534;line-height:1.1;margin:4px 0;">-'+CV_BUONO_REC.sconto+'%</div>'
+      +'<div style="font-size:15px;color:#166534;">sulla tua prossima manutenzione<br>nella nostra officina</div>'
+      +'<div style="font-size:12.5px;color:#475569;margin-top:10px;">Valido fino al <b>'+scadTxt+'</b>'+(targa?(' \u00b7 veicolo '+docEsc(targa)):(auto?(' \u00b7 '+docEsc(auto)):''))+'</div>'
+    +'</div>'
+    +'<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:13px 16px;font-size:14.5px;color:#92400e;line-height:1.55;margin:0 0 14px;">'
+      +'\uD83D\uDCCC <b>Conserva questa mail.</b><br>'
+      +'Quando prenoti la manutenzione (chiamando o scrivendo su WhatsApp allo <b>02 9181820</b>) <b>indicaci che hai il buono</b>; '
+      +'poi <b>mostraci questa mail</b> quando porti l\u2019auto in officina.</div>'
+    +'<p style="font-size:12px;color:#64748b;">Lo sconto si applica a manodopera e ricambi della manutenzione ordinaria (tagliando). Non cumulabile con altre promozioni, non convertibile in denaro, utilizzabile una sola volta.</p>'
+    +'<p>A presto!<br><b>Il team di Europa Auto</b></p>';
+  eaInviaMessaggio({ to:em, subject:'\uD83C\uDF81 Un regalo per te che ci hai scelto: -'+CV_BUONO_REC.sconto+'% sulla prossima manutenzione', html:(typeof eaMailWrap==='function'?eaMailWrap(h):h) })
+    .then(function(res){
+      if(res && res.error){ alert('Invio non riuscito: '+res.error); return; }
+      cvRecBuonoSalva(id, function(x){
+        x.buonoRec={ codice:cod, sconto:CV_BUONO_REC.sconto, ts:ora, scadenza:sc.getTime(), email:em, da:(typeof _currentUserEmail!=='undefined'?_currentUserEmail:'') };
+        if(x.cliente && !x.cliente.email) x.cliente.email=em;
+      });
+      if(typeof tcToastNew==='function') tcToastNew('\uD83C\uDF81 Buono 20% inviato a '+em, true);
+    }, function(e){ alert('Invio non riuscito: '+((e&&e.message)||e)); });
+}
+function cvRecBuonoUsato(id){
+  var cv=cvLoad().filter(function(x){return x.id===id;})[0]; if(!cv||!cv.buonoRec) return;
+  if(!confirm('Segno il buono del 20% come usato oggi?')) return;
+  cvRecBuonoSalva(id, function(x){ x.buonoRec.usato=Date.now(); });
+}
 function cvRecRimanda(id){
   var cv=cvLoad().filter(function(x){return x.id===id;})[0]; if(!cv) return;
   var r=cv.recensione||{};
