@@ -7964,6 +7964,7 @@ function pProvvRiparaMesi(reg){
     if(typeof cvById!=='function') return 0;
     for(var i=0;i<reg.length;i++){
       var r=reg[i]; if(!r || !r.cvId || r.manuale || String(r.cvId).indexOf('#')>=0) continue;
+      if(r.rimandata) continue;   /* spostata a mano dall'amministratore: resta dov'e' */
       var cv=cvById(r.cvId); if(!cv) continue;
       var mv=pMeseVenditaDi(cv); if(!mv || !r.mese || r.mese===mv) continue;
       if(String(r.mese)>String(mv)){
@@ -9081,6 +9082,36 @@ function pGetMese() {
   const now = new Date();
   return now.getFullYear() + '-' + String(now.getMonth()+1).padStart(2,'0');
 }
+function pMeseDopo(m, n){
+  var q=String(m||'').split('-'), y=+q[0], mo=+q[1]-1+(n==null?1:n);
+  var d=new Date(y, mo, 1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+}
+function pMeseNomeCorto(m){
+  var n=['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno','Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre'];
+  var q=String(m||'').split('-'); return n[(+q[1])-1]||m;
+}
+/* Sposta una provvigione di un mese (avanti o indietro). Solo admin.
+   r.rimandata ricorda il mese di partenza e impedisce alla riparazione
+   automatica di rimetterla nel mese del contratto. */
+function pRimanda(id, verso){
+  if(!(typeof getCurrentRole==='function' && getCurrentRole()==='admin')){ alert('Solo l\u2019amministratore pu\u00f2 spostare le provvigioni.'); return; }
+  var reg=pLoadReg(), r=null;
+  for(var i=0;i<reg.length;i++){ if(String(reg[i].id).replace(/[^A-Za-z0-9_-]/g,'')===String(id)){ r=reg[i]; break; } }
+  if(!r) return;
+  var da=r.mese, a=pMeseDopo(da, verso||1);
+  if(!confirm('Sposto la provvigione di '+(r.cliente||'questo cliente')+' da '+pGetMeseLabel(da)+' a '+pGetMeseLabel(a)+'?')) return;
+  var orig=(r.rimandata&&r.rimandata.da)||da;
+  r.mese=a; r.updatedAt=Date.now();
+  if(a===orig) delete r.rimandata;
+  else r.rimandata={ da:orig, ts:Date.now(), da_utente:(typeof _currentUserEmail!=='undefined'?_currentUserEmail:'') };
+  pSaveReg(reg);
+  try{ pSupaUpsert(r); }catch(e){}
+  try{ if(typeof _pRegCache!=='undefined') _pRegCache=reg; }catch(e){}
+  try{ if(typeof pRenderReg==='function') pRenderReg(); }catch(e){}
+  try{ if(typeof pAggStats==='function') pAggStats(); }catch(e){}
+  try{ if(typeof pRenderStorico==='function') pRenderStorico(); }catch(e){}
+  if(typeof tcToastNew==='function') tcToastNew('\u21aa Provvigione di '+(r.cliente||'')+' spostata a '+pGetMeseLabel(a), true);
+}
 function pGetMeseLabel(mese) {
   if (!mese) return '';
   const [y, m] = mese.split('-');
@@ -9872,6 +9903,15 @@ function pRenderReg() {
               +(_infoS?'<br><span style="font-size:10.5px;color:'+(_sotto?'#9a3412':'#94a3b8')+';">'+_infoS+'</span>':'');
     var btnM  = '<button onclick="pDettaglio('+r.id+')" style="padding:5px 10px;background:none;border:1px solid #64748b;color:#475569;font-size:11px;cursor:pointer;margin-right:4px;white-space:nowrap;">&#128269; Dettaglio</button>'
               + '<button onclick="pModifica(\''+String(r.id).replace(/[^A-Za-z0-9_-]/g,'')+'\')" style="padding:5px 10px;background:none;border:1px solid #1a4fa0;color:#1a4fa0;font-size:11px;cursor:pointer;margin-right:4px;white-space:nowrap;">&#9998; Modifica</button>';
+    /* 30/11/2026: solo l'amministratore puo' rimandare una provvigione al
+       mese dopo (es. contratto a fine mese, liquidato il mese successivo). */
+    if(typeof getCurrentRole==='function' && getCurrentRole()==='admin' && /^\d{4}-\d{2}$/.test(String(r.mese||''))){
+      var _rid=String(r.id).replace(/[^A-Za-z0-9_-]/g,'');
+      var _mDopo=pMeseDopo(r.mese);
+      btnM += '<button onclick="pRimanda(\''+_rid+'\',1)" title="Sposta questa provvigione al mese successivo" style="padding:5px 10px;background:#fffbeb;border:1px solid #d97706;color:#b45309;font-size:11px;font-weight:700;cursor:pointer;margin-right:4px;white-space:nowrap;">&#8594; '+pMeseNomeCorto(_mDopo)+'</button>';
+      if(r.rimandata) btnM += '<button onclick="pRimanda(\''+_rid+'\',-1)" title="Riporta al mese precedente" style="padding:5px 8px;background:none;border:1px solid #cbd5e1;color:#64748b;font-size:11px;cursor:pointer;margin-right:4px;white-space:nowrap;">&#8592; '+pMeseNomeCorto(pMeseDopo(r.mese,-1))+'</button>';
+    }
+    if(r.rimandata && r.rimandata.da) clCell += '<br><span style="font-size:10.5px;color:#b45309;font-weight:700;">&#8618; rimandata da '+pGetMeseLabel(r.rimandata.da)+'</span>';
     var btnD  = '<button onclick="pElimina(\''+String(r.id).replace(/[^A-Za-z0-9_-]/g,'')+'\')" style="padding:5px 10px;background:none;border:1px solid #e74c3c;color:#e74c3c;font-size:11px;cursor:pointer;white-space:nowrap;">&#10005;</button>';
     var polizzaC = (r.fi && r.fi !== 'NO') ? r.fi : '—';
     var durataC = r.fiMesi ? r.fiMesi + ' mesi' : '—';
@@ -20156,7 +20196,17 @@ function sinPanelSoldi(s, st){
   if(st!=='saldo' && st!=='integrazione' && st!=='liquidato') return '';
   var hasConc=(s.importoConcordato!=null && s.importoConcordato!=='');
   var hasIntegr=(st==='integrazione') || (st==='liquidato' && s.importoIntegrazione!=null && s.importoIntegrazione!=='');
-  if(!hasConc && !hasIntegr) return '';
+  /* 30/11/2026: una pratica portata al saldo con "Cambia stato" (e non con
+     "Saldo / Genera fattura") non ha l'importo concordato: prima il
+     riquadro dei soldi spariva e non c'era nessun campo dove scriverlo. */
+  if(!hasConc && !hasIntegr){
+    return '<div style="margin-top:10px;padding:10px 12px;border:1px solid #fcd34d;border-radius:10px;background:#fffbeb;">'
+      +'<div style="font-size:12px;font-weight:800;color:#b45309;margin-bottom:6px;">\u26a0\ufe0f Manca l\u2019importo concordato / liquidato</div>'
+      +'<div style="display:flex;gap:8px;align-items:center;">'
+      +'<input id="sinimpm-'+s.id+'" type="text" inputmode="decimal" placeholder="Importo \u20ac (es. 8400)" style="flex:1;min-width:0;padding:9px;border:1px solid #cbd5e1;border-radius:6px;font-family:inherit;font-size:14px;background:#fff;">'
+      +'<button onclick="sinSalvaConcordatoMancante(\''+s.id+'\')" style="flex:0 0 auto;padding:9px 12px;border-radius:6px;border:none;background:#1a4fa0;color:#fff;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap;">Salva importo</button>'
+      +'</div></div>';
+  }
   var dInput=function(campo,val){ return '<input type="date" value="'+sinEsc(val||'')+'" onchange="sinAggiornaCampo(\''+s.id+'\',\''+campo+'\',this.value)" style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;font-family:inherit;font-size:13px;background:#fff;">'; };
   var html='<div style="margin-top:10px;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">';
   // --- CONCORDATO ---
@@ -20229,6 +20279,17 @@ function sinModificaConcordato(id){
   sinSave(list); if(typeof sinPush==='function') sinPush(s);
   if(typeof sinRender==='function') sinRender();
   if(typeof tcToastNew==='function') tcToastNew('\u270f\ufe0f Concordato aggiornato a \u20ac '+sinFmtEuro(n),true);
+}
+function sinSalvaConcordatoMancante(id){
+  var el=document.getElementById('sinimpm-'+id);
+  var n=sinLeggiImporto(el?el.value:'');
+  if(n==null || n<=0){ alert('Scrivi un importo valido.'); if(el) el.focus(); return; }
+  var list=sinLoad(); var idx=list.findIndex(function(x){ return x.id===id; }); if(idx<0) return;
+  var s=list[idx];
+  s.importoConcordato=n; s.updatedAt=Date.now();
+  sinSave(list); if(typeof sinPush==='function') sinPush(s);
+  if(typeof sinRender==='function') sinRender();
+  if(typeof tcToastNew==='function') tcToastNew('\u2705 Importo salvato: \u20ac '+sinFmtEuro(n),true);
 }
 /* Accetta sia 1234.56 sia 1.234,56 sia "1234,56 \u20ac". */
 function sinLeggiImporto(v){
@@ -32067,6 +32128,110 @@ function cvCheckGaranziaTagliando(){
     if(changed.length){ cvSave(list); }
   }catch(e){ console.warn('cvCheckGaranziaTagliando', e); }
 }
+/* ===== PROMEMORIA TAGLIANDO PER MAIL, ALLA DATA SCELTA (30/11/2026) =====
+   Sulla scheda di un'auto consegnata si sceglie il GIORNO in cui mandare al
+   cliente la mail che ricorda il tagliando (es. chi ha la garanzia
+   ufficiale e deve farlo entro X mesi). Quel giorno la mail parte da sola,
+   senza chiedere niente, dal gestionale aperto dall'amministratore in
+   orario di apertura; l'invio si vede in CRM > Automazioni.
+   Dati sulla pratica: cv.promTagliando = { data:'AAAA-MM-GG', impostatoDa,
+   impostatoTs, inviatoTs, email, esito }. */
+function cvTagOggiIso(){ var d=new Date(); return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2); }
+function cvTagRiga(cv, riga, lab, bt){
+  var p=cv.promTagliando||{};
+  var dd=function(x){ try{ var q=String(x).split('-'); return q[2]+'/'+q[1]+'/'+q[0]; }catch(e){ return x; } };
+  var h='<div style="'+riga+'"><span style="'+lab+'" title="Mail automatica al cliente per ricordare il tagliando, nel giorno che scegli">\uD83D\uDD27 Tagliando</span>';
+  if(p.inviatoTs){
+    var ok=(p.esito==='inviata');
+    h+='<span style="flex:1;min-width:0;font-size:11.5px;font-weight:700;color:'+(ok?'#16a34a':'#b45309')+';">'
+      +(ok?('\u2713 promemoria inviato il '+new Date(p.inviatoTs).toLocaleDateString('it-IT')+' a '+cvEsc(p.email||'')):('\u26a0 non inviato: '+cvEsc(p.esito||'')))+'</span>'
+      +'<button onclick="event.stopPropagation();cvTagNuovo(\''+cv.id+'\')" title="Programma un altro promemoria" style="'+bt+'border:1px solid #e2e8f0;background:#fff;color:#64748b;font-weight:700;">'+(ok?'+ Altro':'\u21bb Riprova')+'</button>';
+  } else {
+    var em=String((cv.cliente&&cv.cliente.email)||'').trim();
+    h+='<span style="flex:1;min-width:0;font-size:11.5px;color:'+(p.data?'#1a4fa0':'#94a3b8')+';font-weight:'+(p.data?'700':'400')+';">'
+      +(p.data?('\u23f0 mail automatica il '+dd(p.data)+(em?'':' \u00b7 <span style="color:#dc2626;">manca l\u2019email del cliente</span>')):'promemoria per mail: scegli il giorno')+'</span>'
+      +'<input type="date" min="'+cvTagOggiIso()+'" value="'+cvEsc(p.data||'')+'" onclick="event.stopPropagation()" onchange="event.stopPropagation();cvTagImposta(\''+cv.id+'\',this.value)" style="padding:5px 7px;border:1px solid #cbd5e1;border-radius:7px;font-family:inherit;font-size:12px;background:#fff;color:#0f172a;">'
+      +(p.data?'<button onclick="event.stopPropagation();cvTagImposta(\''+cv.id+'\',\'\')" title="Annulla il promemoria" style="'+bt+'border:1px solid #e2e8f0;background:#fff;color:#94a3b8;font-weight:700;padding:6px 8px;">\u2715</button>':'');
+  }
+  return h+'</div>';
+}
+function cvTagSalva(id, fn){
+  var list=cvLoad(), i=list.findIndex(function(x){ return x.id===id; });
+  if(i<0) return null;
+  fn(list[i]); list[i].updatedAt=Date.now(); cvSave(list);
+  try{ if(typeof supaUpsert==='function') supaUpsert('preventivi', list[i]); }catch(e){}
+  try{ if(typeof cvVendRender==='function') cvVendRender(); }catch(e){}
+  return list[i];
+}
+function cvTagImposta(id, data){
+  if(data && data<cvTagOggiIso()){ alert('Scegli oggi o un giorno futuro.'); return; }
+  var x=cvTagSalva(id, function(cv){
+    if(!data){ delete cv.promTagliando; return; }
+    cv.promTagliando={ data:data, impostatoDa:(typeof _currentUserEmail!=='undefined'?_currentUserEmail:''), impostatoTs:Date.now() };
+  });
+  if(x && typeof tcToastNew==='function') tcToastNew(data?('\uD83D\uDD27 Promemoria tagliando programmato per il '+data.split('-').reverse().join('/')):'Promemoria tagliando annullato', true);
+}
+function cvTagNuovo(id){
+  cvTagSalva(id, function(cv){
+    var p=cv.promTagliando||{};
+    if(p.inviatoTs){ cv.promTagliandoStorico=(cv.promTagliandoStorico||[]).concat([p]).slice(-10); }
+    delete cv.promTagliando;
+  });
+}
+function cvTagMailHtml(cv){
+  var nome=(typeof eaNomeBello==='function')?eaNomeBello((cv.cliente||{}).nome||''):((cv.cliente||{}).nome||'');
+  var a=cv.autoSnapshot||{};
+  var auto=String(((a.marca||'')+' '+(a.modello||'')).trim()||cv.autoDesc||'auto');
+  var targa=cv.nuovaTarga||a.targa||'';
+  var cons=cv.consegnatoTs?new Date(cv.consegnatoTs).toLocaleDateString('it-IT'):'';
+  var gar=!!(cv.garanziaMotore&&cv.garanziaMotore.acquistata) || String(cv.garanziaMesi||'')==='24';
+  var h='<p>Ciao '+docEsc(nome||'')+',</p>'
+    +'<p>\u00e8 arrivato il momento del <b>tagliando</b> della tua <b>'+docEsc(auto)+'</b>'+(targa?(' ('+docEsc(targa)+')'):'')+(cons?(', che hai ritirato da noi il '+cons):'')+'.</p>'
+    +'<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:16px 18px;margin:16px 0;">'
+      +'<div style="font-size:16px;font-weight:800;color:#1a4fa0;margin-bottom:6px;">\uD83D\uDD27 Prenota il tagliando</div>'
+      +'<div style="font-size:14.5px;color:#0f172a;line-height:1.55;">Chiamaci o scrivici su WhatsApp allo <b>02 9181820</b>: fissiamo insieme il giorno che ti \u00e8 pi\u00f9 comodo.</div>'
+    +'</div>'
+    +(gar?'<p style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:12px 14px;color:#92400e;">\uD83D\uDEE1\uFE0F <b>Garanzia:</b> per mantenerla valida la manutenzione va eseguita alle scadenze previste. Non aspettare troppo!</p>':'')
+    +'<p>Una manutenzione regolare mantiene l\u2019auto sicura, affidabile e conserva il suo valore nel tempo.</p>'
+    +'<p>A presto!<br><b>Il team di Europa Auto</b></p>';
+  return (typeof eaMailWrap==='function')?eaMailWrap(h):h;
+}
+function cvCheckPromTagliando(){
+  try{
+    if(typeof cvLoad!=='function') return;
+    if(!(typeof getCurrentRole==='function' && getCurrentRole()==='admin')) return;
+    try{ if(typeof window.eaIsOpen==='function' && !window.eaIsOpen(new Date())) return; }catch(e){}
+    var oggi=cvTagOggiIso(), list=cvLoad(), now=Date.now();
+    for(var i=0;i<list.length;i++){
+      var cv=list[i], p=cv&&cv.promTagliando;
+      if(!p || !p.data || p.inviatoTs || cv.deleted || cv.annullato) continue;
+      if(p.data>oggi) continue;
+      if(p.tentativoTs && now-p.tentativoTs<30*60000) continue;   /* non due volte insieme */
+      p.tentativoTs=now; cv.updatedAt=now; cvSave(list);
+      try{ supaUpsert('preventivi', cv); }catch(e){}
+      var nome=cvNomeCliente(cv.cliente||{})||'cliente';
+      var em=String((cv.cliente&&cv.cliente.email)||'').trim();
+      var fine=function(cvId, esito, email){
+        var l2=cvLoad(), k=l2.findIndex(function(x){ return x.id===cvId; }); if(k<0) return;
+        var q=l2[k].promTagliando=l2[k].promTagliando||{};
+        q.inviatoTs=Date.now(); q.esito=esito; q.email=email||'';
+        l2[k].automazioniLog=(l2[k].automazioniLog||[]).concat([{ ts:q.inviatoTs, tipo:'mail_tagliando', via:(esito==='inviata'?'mail':'manuale'), esito:(esito==='inviata'?('inviata a '+email):esito) }]).slice(-20);
+        l2[k].updatedAt=Date.now(); cvSave(l2);
+        try{ supaUpsert('preventivi', l2[k]); }catch(e){}
+        try{ if(typeof notifPush==='function') notifPush(esito==='inviata'?('Promemoria tagliando inviato per mail a '+nome):('Promemoria tagliando NON inviato a '+nome+': '+esito), esito==='inviata'?'\u2705':'\uD83D\uDD27', {tipo:'auto', refId:cvId, ruoli:['admin','staff','manager']}); }catch(e){}
+        try{ if(typeof cvVendRender==='function') cvVendRender(); }catch(e){}
+      };
+      if(!/.+@.+\..+/.test(em)){ fine(cv.id, 'manca l\u2019email del cliente'); return; }
+      (function(id, em){
+        eaInviaMessaggio({ to:em, subject:'\uD83D\uDD27 \u00c8 ora del tagliando della tua auto', html:cvTagMailHtml(cv) })
+          .then(function(r){ if(r && r.error) fine(id, 'errore invio: '+String(r.error).slice(0,80), em); else fine(id, 'inviata', em); },
+                function(e){ fine(id, 'errore invio: '+String((e&&e.message)||e).slice(0,80), em); });
+      })(cv.id, em);
+      return;   /* uno al giro */
+    }
+  }catch(e){ console.warn('cvCheckPromTagliando', e); }
+}
+try{ setInterval(cvCheckPromTagliando, 60000); setTimeout(cvCheckPromTagliando, 12000); }catch(e){}
 /* ===== VIDEO DELL'AUTO SU WHATSAPP, COL PREVENTIVO =====
    Un'ora dopo il preventivo (stesso momento della mail), se il cliente ha
    un cellulare e l'auto ha la versione WhatsApp del video, parte il modello
@@ -44553,6 +44718,7 @@ function cvVendCard(cv){
         hRec+='</div>';
         return '<div onclick="event.stopPropagation()" style="margin-top:10px;padding-top:8px;border-top:1px dashed #e2e8f0;display:flex;flex-direction:column;gap:4px;cursor:default;">'
           +hRec
+          +(eaIsContabilita() ? '' : cvTagRiga(cv, riga, lab, bt))
           +cvRecBuonoRiga(cv, riga, lab, bt)
           +'</div>';
       })()
@@ -49418,6 +49584,7 @@ function crmRenderAutomazioni(){
     ['\u2709\ufe0f','Mail del preventivo','Parte da sola all\u2019ora programmata, se non \u00e8 stata bloccata o inviata prima.'],
     ['\ud83d\udd27','Garanzia Motore: tagliando','11 mesi dopo la consegna: WhatsApp automatico dal numero aziendale (modello Meta \u201ctagliando_garanzia\u201d). Se Meta lo rifiuta, promemoria alla vendita con il testo pronto.'],
     ['\u2b50','Richiesta recensione','Dalla scheda consegnate, a mano, via WhatsApp o mail.'],
+    ['\uD83D\uDD27','Promemoria tagliando per mail','Nel giorno scelto sulla scheda dell\u2019auto consegnata (riga \u201cTagliando\u201d) parte da solo la mail che ricorda di prenotare il tagliando.'],
     ['\ud83d\udcc5','Promemoria pipeline','Contatti nuovi, da ricontattare o trattative ferme: li vedi in Dashboard, calcolati sul tempo trascorso.'],
     ['\ud83c\udfac','Video dell\u2019auto col preventivo','Nella mail del preventivo (un\u2019ora dopo) c\u2019\u00e8 il riquadro \u201cEffettuiamo un video ad ogni veicolo \u2014 Guardalo ora!\u201d, se l\u2019auto ha il video in magazzino. Su WhatsApp il video non viene pi\u00f9 inviato.']
   ];
@@ -49427,6 +49594,16 @@ function crmRenderAutomazioni(){
   var att=(typeof notifAutomazioniAttive==='function')?notifAutomazioniAttive():[];
   h+='<div style="background:#fff;border:1px solid #e8ecf1;border-radius:16px;padding:18px;margin-bottom:14px;"><div style="font-weight:800;font-size:15px;margin-bottom:8px;">\u23f3 In attesa ('+att.length+')</div>'
     +(att.length?att.map(function(a){ return '<div style="display:flex;gap:8px;padding:7px 0;border-bottom:1px solid #f1f5f9;font-size:13px;"><span>'+a.icon+'</span><span>'+E(a.testo)+'</span></div>'; }).join(''):'<div style="font-size:13px;color:#94a3b8;">Niente in attesa.</div>')+'</div>';
+  var prog=[];
+  try{ (cvLoad()||[]).forEach(function(cv){ var p=cv&&cv.promTagliando; if(p && p.data && !p.inviatoTs && !cv.deleted) prog.push(cv); }); }catch(e){}
+  prog.sort(function(a,b){ return String(a.promTagliando.data).localeCompare(String(b.promTagliando.data)); });
+  h+='<div style="background:#fff;border:1px solid #e8ecf1;border-radius:16px;padding:18px;margin-bottom:14px;"><div style="font-weight:800;font-size:15px;margin-bottom:8px;">\uD83D\uDD27 Promemoria tagliando programmati ('+prog.length+')</div>'
+    +(prog.length?prog.map(function(cv){ var cl=cv.cliente||{}, em=String(cl.email||'').trim();
+        return '<div style="display:flex;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid #f1f5f9;font-size:13px;">'
+          +'<b style="flex:0 0 86px;color:#1a4fa0;">'+cv.promTagliando.data.split('-').reverse().join('/')+'</b>'
+          +'<span style="flex:1;min-width:0;">'+E(cvNomeCliente(cl)||'')+' \u00b7 '+E(((cv.autoSnapshot&&cv.autoSnapshot.modello)||cv.autoDesc||''))+'</span>'
+          +'<span style="font-size:12px;color:'+(em?'#64748b':'#dc2626')+';">'+(em?E(em):'manca email')+'</span></div>'; }).join('')
+      :'<div style="font-size:13px;color:#94a3b8;">Nessuno. Si programmano dalla scheda di un\u2019auto consegnata.</div>')+'</div>';
   var log=[];
   try{
     (cvLoad()||[]).forEach(function(cv){
@@ -49438,7 +49615,7 @@ function crmRenderAutomazioni(){
     });
   }catch(e){}
   log.sort(function(a,b){ return (b.ts||0)-(a.ts||0); });
-  var nomi={ garanzia_tagliando:'Garanzia Motore \u2014 tagliando', wa_preventivo:'WhatsApp preventivo', mail_preventivo:'Mail preventivo', recensione:'Richiesta recensione' };
+  var nomi={ mail_tagliando:'Promemoria tagliando (mail)', garanzia_tagliando:'Garanzia Motore \u2014 tagliando', wa_preventivo:'WhatsApp preventivo', mail_preventivo:'Mail preventivo', recensione:'Richiesta recensione' };
   h+='<div style="background:#fff;border:1px solid #e8ecf1;border-radius:16px;padding:18px;"><div style="font-weight:800;font-size:15px;margin-bottom:8px;">\ud83d\udce4 Invii ('+log.length+')</div>';
   if(!log.length) h+='<div style="font-size:13px;color:#94a3b8;">Ancora nessun invio registrato.</div>';
   log.slice(0,80).forEach(function(v){
