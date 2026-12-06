@@ -20023,6 +20023,12 @@ function sinCard(s){
     if(s.numeroSinistro){
       html+='<button onclick="event.stopPropagation();sinCessione(\''+s.id+'\')" style="padding:6px 10px;border-radius:6px;border:1px solid #16a34a;background:#f0fdf4;color:#15803d;font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;">📥 Cessione</button>';
     }
+    /* 05/12/2026: ordine di lavoro da lasciare al cliente alla consegna,
+       con tutte le lavorazioni e SENZA importi (il concordato col perito
+       spesso non c'e' ancora). Lo vedono anche Rudy e l'amministratore. */
+    if(sinOrdineLavoroVisibile(s)){
+      html+='<button onclick="event.stopPropagation();sinOrdineLavoro(\''+s.id+'\')" title="Da lasciare al cliente alla riconsegna: lavorazioni eseguite, senza importi" style="padding:6px 10px;border-radius:6px;border:1px solid #0f766e;background:#f0fdfa;color:#0f766e;font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;">\uD83D\uDCCB Ordine di lavoro</button>';
+    }
     if(s.preventivo && s.preventivoConfermato){
       html+='<button onclick="event.stopPropagation();sinScaricaPreventivo(\''+s.id+'\')" style="padding:6px 10px;border-radius:6px;border:1px solid #16a34a;background:#f0fdf4;color:#15803d;font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;">📥 Preventivo</button>';
     }
@@ -20409,6 +20415,95 @@ function sinEliminaInvio(id, i){
   var list=sinLoad(); var idx=list.findIndex(function(x){return x.id===id;}); if(idx<0)return;
   if(list[idx].invii) list[idx].invii.splice(i,1);
   sinSave(list); if(typeof sinPush==='function') sinPush(list[idx]); sinRender();
+}
+/* ===== ORDINE DI LAVORO (05/12/2026) ===== */
+var SIN_OL_STATI=['concluso','saldo','integrazione','liquidato'];
+function sinOrdineLavoroVisibile(s){
+  try{
+    if(!s || SIN_OL_STATI.indexOf(s.stato)<0) return false;
+    if(!(s.preventivo && (s.preventivo.righe||[]).length)) return false;
+    var r=(typeof getCurrentRole==='function')?getCurrentRole():'';
+    return r==='admin' || r==='staff';
+  }catch(e){ return false; }
+}
+function sinOrdineLavoro(id){
+  var s=sinById(id); if(!s) return;
+  if(!sinOrdineLavoroVisibile(s)){ alert('L’ordine di lavoro si scarica quando la pratica è conclusa e ha il preventivo con le lavorazioni.'); return; }
+  var E=(typeof sinEsc==='function')?sinEsc:function(x){ return String(x==null?'':x); };
+  var N=function(x){ var n=parseFloat(String(x==null?0:x).replace(',','.')); return isNaN(n)?0:n; };
+  var pv=s.preventivo||{}, p=pv.params||{}, f=s.fatturaCarr||{};
+  var cl=E(f.nome||pv.cliente||s.nome||''), ind=E(f.indirizzo||pv.indirizzo||s.residenza||''), cf=E(f.cf||f.piva||'');
+  var oggi=new Date().toLocaleDateString('it-IT');
+  var g=function(campo, fb){ var v=(pv[campo]!=null&&pv[campo]!=='')?pv[campo]:(fb||''); return E(v); };
+  var gp=function(campo, fb){ var v=(p[campo]!=null&&p[campo]!=='')?p[campo]:(fb||''); return E(v); };
+  var x='<span style="font-size:14px;font-weight:bold;">✓</span>';
+  /* 05/12/2026: le ore si mostrano (senza euro), come le chiede il cliente */
+  var H=function(v){ v=N(v); if(!(v>0)) return ''; return (Math.round(v*100)/100).toString().replace('.',','); };
+  var T=(typeof fcTotaliDaPreventivo==='function')?fcTotaliDaPreventivo(s):null;
+  var righe=(pv.righe||[]).filter(function(r){ return String(r.descr||'').trim() || N(r.ric)>0 || N(r.sr)||N(r.la)||N(r.ve)||N(r.me); });
+  var rh=righe.map(function(r,i){
+    return '<tr><td style="padding:5px 6px;text-align:center;">'+(i+1)+'</td>'
+      +'<td style="padding:5px 6px;">'+E(String(r.descr||'').toUpperCase())+(r.cr?('<div style="font-size:10px;color:#555;">cod. '+E(r.cr)+'</div>'):'')+'</td>'
+      +'<td style="padding:5px 6px;text-align:center;">'+(N(r.ric)>0?x:'')+'</td>'
+      +'<td style="padding:5px 6px;text-align:right;">'+H(r.sr)+'</td>'
+      +'<td style="padding:5px 6px;text-align:right;">'+H(r.la)+'</td>'
+      +'<td style="padding:5px 6px;text-align:right;">'+H(r.ve)+'</td>'
+      +'<td style="padding:5px 6px;text-align:right;">'+H(r.me)+'</td></tr>';
+  }).join('');
+  var tdT='padding:5px 6px;text-align:right;font-weight:bold;border-top:1px solid #000;';
+  if(T){
+    rh+='<tr><td style="padding:5px 6px;border-top:1px solid #000;"></td><td style="padding:5px 6px;font-weight:bold;border-top:1px solid #000;">TOTALE ORE PER VOCE</td><td style="border-top:1px solid #000;"></td>'
+      +'<td style="'+tdT+'">'+H(T.sumSR)+'</td><td style="'+tdT+'">'+H(T.sumLA)+'</td><td style="'+tdT+'">'+H(T.sumVE)+'</td><td style="'+tdT+'">'+H(T.sumME)+'</td></tr>';
+  }
+  var extra=[];
+  if(N(p.levabolli)>0) extra.push('Riparazione levabolli (senza verniciatura)');
+  extra.push('Smaltimento rifiuti e uso dime');
+  var riep='';
+  if(T){
+    var rr=function(a,b){ return '<tr><td style="padding:3px 7px;">'+a+'</td><td style="padding:3px 7px;text-align:right;white-space:nowrap;">'+b+'</td></tr>'; };
+    riep='<table style="width:100%;border-collapse:collapse;font-size:12px;">'
+      +rr('Verniciatura (ore delle voci)', H(T.sumVE)+' h')
+      +(T.supplDoppio>0?rr('Supplemento doppio strato', H(T.supplDoppio)+' h'):'')
+      +(T.supplFin>0?rr('Finitura', H(T.supplFin)+' h'):'')
+      +(N(T.tagg)>0?rr('Ore aggiuntive verniciatura', H(T.tagg)+' h'):'')
+      +rr('<b>Totale ore manodopera</b> (smont./rimont., lastratura, verniciatura con supplementi, meccanica)', '<b>'+H(T.oreMan)+' h</b>')
+      +(T.veTot>0?rr('<b>Materiale di consumo verniciatura</b>', '<b>'+H(T.veTot)+' h</b>'):'')
+      +'</table>';
+  }
+  var cel='border:1px solid #000;padding:4px 7px;vertical-align:top;';
+  var lab='font-family:Arial,Helvetica,sans-serif;font-size:8.5px;font-weight:bold;color:#333;';
+  var th='border:1px solid #000;padding:4px 5px;font-family:Arial,Helvetica,sans-serif;font-size:8.5px;font-weight:bold;background:#f2f2f2;text-align:center;';
+  var doc='<div class="fatdoc" style="font-family:\'Courier New\',Courier,monospace;font-size:12px;color:#000;">'
+  +'<table style="width:100%;border-collapse:collapse;margin-bottom:8px;"><tr>'
+  +'<td style="width:52%;vertical-align:top;font-family:Georgia,\'Times New Roman\',serif;">'
+  +'<div style="font-size:26px;font-weight:bold;color:#1a3d8f;">europaautosrl.it</div>'
+  +'<div style="font-size:11px;color:#1a3d8f;margin-bottom:8px;">Via Nigra 4, Paderno Dugnano</div>'
+  +'<div style="font-size:11px;font-weight:bold;color:#1a5c2a;line-height:1.35;">EUROPA AUTO SRL<br>Via Nigra, 4<br>20037 PADERNO DUGNANO (MI)<br>Tel./WhatsApp: 02 9181820<br>Cod. Fiscale / P. iva 06440210968</div></td>'
+  +'<td style="vertical-align:top;"><div style="border:1.5px solid #000;border-radius:8px;padding:14px 12px;min-height:110px;">'
+  +'<div style="'+lab+'">CLIENTE</div><div style="font-size:13px;margin-top:4px;">'+cl+'</div><div style="margin-top:10px;font-size:12.5px;">'+ind+'</div>'+(cf?('<div style="margin-top:6px;font-size:12px;">C.F. / P.IVA '+cf+'</div>'):'')+'</div></td></tr></table>'
+  +'<div style="font-family:Arial,Helvetica,sans-serif;font-size:18px;font-weight:bold;letter-spacing:.04em;margin:6px 0 8px;">ORDINE DI LAVORO — RIPARAZIONE CARROZZERIA</div>'
+  +'<table style="width:100%;border-collapse:collapse;border:1.5px solid #000;"><tr>'
+  +'<td style="'+cel+'width:34%;"><div style="'+lab+'">VEICOLO</div><div style="margin-top:4px;">'+g('veicolo', s.modello)+'</div></td>'
+  +'<td style="'+cel+'width:18%;"><div style="'+lab+'">TARGA</div><div style="margin-top:4px;">'+g('targa', s.targa)+'</div></td>'
+  +'<td style="'+cel+'width:28%;"><div style="'+lab+'">TELAIO</div><div style="margin-top:4px;">'+gp('telaio', s.telaio)+'</div></td>'
+  +'<td style="'+cel+'"><div style="'+lab+'">DATA RICONSEGNA</div><div style="margin-top:4px;">'+oggi+'</div></td></tr>'
+  +'<tr><td style="'+cel+'"><div style="'+lab+'">SINISTRO N.</div><div style="margin-top:4px;">'+gp('nsin', s.numeroSinistro)+'</div></td>'
+  +'<td colspan="2" style="'+cel+'"><div style="'+lab+'">COMPAGNIA</div><div style="margin-top:4px;">'+g('comp', s.compagnia)+'</div></td>'
+  +'<td style="'+cel+'"><div style="'+lab+'">TIPO</div><div style="margin-top:4px;">'+E(s.tipoSinistro||'')+'</div></td></tr></table>'
+  +'<table style="width:100%;border-collapse:collapse;border:1.5px solid #000;border-top:none;">'
+  +'<thead><tr><th style="'+th+'width:5%;">N.</th><th style="'+th+'">LAVORAZIONE / PARTICOLARE</th><th style="'+th+'width:10%;">RICAMBIO SOSTITUITO</th><th style="'+th+'width:10%;">SMONT./RIMONT.<br>ORE</th><th style="'+th+'width:9%;">LASTRATURA<br>ORE</th><th style="'+th+'width:10%;">VERNICIATURA<br>ORE</th><th style="'+th+'width:9%;">MECCANICA<br>ORE</th></tr></thead>'
+  +'<tbody>'+rh+'</tbody></table>'
+  +'<table style="width:100%;border-collapse:collapse;border:1.5px solid #000;border-top:none;"><tr><td style="'+cel+'border-top:none;"><div style="'+lab+'">RIEPILOGO ORE</div><div style="margin-top:4px;">'+riep+'</div></td></tr><tr><td style="'+cel+'"><div style="'+lab+'">LAVORAZIONI ACCESSORIE</div><div style="margin-top:4px;">'+extra.map(E).join(' · ')+'</div></td></tr>'
+  +'<tr><td style="'+cel+'"><div style="'+lab+'">NOTE</div><div style="margin-top:4px;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.4;">Le lavorazioni sopra elencate sono state eseguite sul veicolo. Gli importi saranno definiti a seguito del concordato con il perito della compagnia assicurativa e indicati nella fattura.</div><div style="min-height:28px;"></div></td></tr></table>'
+  +'<table style="width:100%;border-collapse:collapse;margin-top:26px;font-family:Arial,Helvetica,sans-serif;font-size:11px;"><tr>'
+  +'<td style="width:46%;text-align:center;"><div style="border-top:1px solid #000;padding-top:4px;">Europa Auto Srl</div></td><td></td>'
+  +'<td style="width:46%;text-align:center;"><div style="border-top:1px solid #000;padding-top:4px;">Il cliente, per ritiro del veicolo</div></td></tr></table>'
+  +'</div>';
+  var pa=document.getElementById('sin-print');
+  if(!pa){ pa=document.createElement('div'); pa.id='sin-print'; document.body.appendChild(pa); }
+  pa.innerHTML=doc; pa.style.display='block'; document.body.classList.add('sin-printing');
+  setTimeout(function(){ try{ window.print(); }catch(e){} },200);
+  setTimeout(function(){ pa.style.display='none'; document.body.classList.remove('sin-printing'); },1500);
 }
 function sinScaricaPreventivo(id){
   var list=sinLoad(); var s=list.filter(function(x){return x.id===id;})[0];
@@ -25318,9 +25413,16 @@ function mzFotoRender(){
   var el=document.getElementById('mz-foto-list'); if(!el) return;
   mzFotoAutoSalva();
   if(!_mzFoto.length){ el.innerHTML='<div style="font-size:12px;color:#94a3b8;">Nessuna foto caricata</div>'; return; }
+  /* 05/12/2026: l'ordine si cambia anche dopo il caricamento: trascinando
+     la foto (computer) o con le frecce in basso (anche dal telefono). */
+  var _n=_mzFoto.length, _fr='position:absolute;bottom:'+'%B%'+';width:22px;height:20px;border:none;border-radius:5px;background:rgba(15,23,42,.72);color:#fff;font-size:12px;font-weight:900;cursor:pointer;padding:0;line-height:20px;';
   el.innerHTML=_mzFoto.map(function(f,i){
-    return '<div style="position:relative;width:84px;height:84px;border-radius:8px;overflow:hidden;border:1px solid #e2e8f0;'+(i===0?'box-shadow:0 0 0 2px #1a4fa0;':'')+'">'
-      +'<img src="'+f.url+'" style="width:100%;height:100%;object-fit:cover;display:block;">'
+    var bot=(i===0)?'14px':'2px';
+    return '<div class="mz-foto-th" draggable="true" data-i="'+i+'" ondragstart="mzFotoDragStart(event,'+i+')" ondragover="mzFotoDragOver(event)" ondragleave="this.style.outline=\'\'" ondrop="mzFotoDrop(event,'+i+')" ondragend="mzFotoDragEnd()" title="Trascina per cambiare l\u2019ordine" style="position:relative;width:84px;height:84px;border-radius:8px;overflow:hidden;border:1px solid #e2e8f0;cursor:grab;'+(i===0?'box-shadow:0 0 0 2px #1a4fa0;':'')+'">'
+      +'<img src="'+f.url+'" draggable="false" style="width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;">'
+      +'<div style="position:absolute;top:24px;left:2px;background:rgba(15,23,42,.72);color:#fff;font-size:10px;font-weight:800;border-radius:4px;padding:0 5px;line-height:16px;">'+(i+1)+'</div>'
+      +(i>0?'<button type="button" onclick="mzFotoSposta('+i+','+(i-1)+')" title="Sposta prima" style="'+_fr.replace('%B%',bot)+'left:2px;">\u2039</button>':'')
+      +(i<_n-1?'<button type="button" onclick="mzFotoSposta('+i+','+(i+1)+')" title="Sposta dopo" style="'+_fr.replace('%B%',bot)+'right:2px;">\u203a</button>':'')
       +(i===0?'<div style="position:absolute;bottom:0;left:0;right:0;background:#1a4fa0;color:#fff;font-size:9px;font-weight:800;text-align:center;padding:1px;">COPERTINA</div>':'')
       +'<button type="button" onclick="mzFotoDelete('+i+')" title="Elimina" style="position:absolute;top:2px;right:2px;width:20px;height:20px;border-radius:50%;border:none;background:rgba(220,38,38,.92);color:#fff;font-size:13px;font-weight:900;cursor:pointer;line-height:18px;padding:0;">\u00d7</button>'
       +(i>0?'<button type="button" onclick="mzFotoCopertina('+i+')" title="Imposta come copertina" style="position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;border:none;background:rgba(15,23,42,.72);color:#fff;font-size:11px;cursor:pointer;line-height:18px;padding:0;">\u2605</button>':'')
@@ -26693,6 +26795,15 @@ function mzFotoDelete(i){
   if(f && f.key){ try{ fetch(WORKER_FOTO+'/delete?key='+encodeURIComponent(f.key), {method:'DELETE'}); }catch(e){} }
   _mzFoto.splice(i,1); mzFotoRender();
 }
+var _mzFotoDrag=-1;
+function mzFotoSposta(da, a){
+  if(da===a || da<0 || a<0 || da>=_mzFoto.length || a>=_mzFoto.length) return;
+  var f=_mzFoto.splice(da,1)[0]; _mzFoto.splice(a,0,f); mzFotoRender();
+}
+function mzFotoDragStart(ev, i){ _mzFotoDrag=i; try{ ev.dataTransfer.effectAllowed='move'; ev.dataTransfer.setData('text/plain', String(i)); }catch(e){} try{ ev.currentTarget.style.opacity='.45'; }catch(e){} }
+function mzFotoDragOver(ev){ if(_mzFotoDrag<0) return; ev.preventDefault(); try{ ev.dataTransfer.dropEffect='move'; ev.currentTarget.style.outline='3px solid #f59e0b'; }catch(e){} }
+function mzFotoDrop(ev, i){ ev.preventDefault(); var da=_mzFotoDrag; _mzFotoDrag=-1; if(da>=0) mzFotoSposta(da, i); }
+function mzFotoDragEnd(){ _mzFotoDrag=-1; try{ document.querySelectorAll('.mz-foto-th').forEach(function(x){ x.style.opacity=''; x.style.outline=''; }); }catch(e){} }
 function mzFotoCopertina(i){ if(i<=0 || i>=_mzFoto.length) return; var f=_mzFoto.splice(i,1)[0]; _mzFoto.unshift(f); mzFotoRender(); }
 function mzSchedaCss(){
   if(document.getElementById('mz-scheda-css')) return;
@@ -32507,7 +32618,7 @@ function cvTrasformaContrattoFinale(){
     alert('Inserisci l\u2019IMPORTO della polizza '+cvPolizzaNome(_cv.polizzaTipo)+'.\n\nPer questa polizza il premio non lo calcola nessun simulatore: va scritto a mano nel campo accanto ai mesi, nel riquadro Assicurazione.');
     return;
   }
-  _cv.isContratto=true; _cv.contrattoTs=Date.now(); _cv.statoVendita='in_attesa_pagamento';
+  _cv.isContratto=true; _cv.contrattoTs=Date.now(); _cv.statoVendita='in_attesa_pagamento'; _cv.clausolaVincoli=true;
   try{ cvLogRegistra(_pr, _cv, 'proposta'); }catch(e){}
   try{ cvAvvisaEsteraContabilita(_cv); }catch(e){}
   try{ if(typeof pProvvAuto==='function') pProvvAuto(_cv); }catch(e){}
@@ -33795,6 +33906,8 @@ function cvBuildHTML(c, tipo){
     }
   }catch(_e){}
   var _cond=(tipo==='preventivo')?'':((typeof parLoad==='function')?((isFinale?parLoad().condizioniFinali:parLoad().condizioni)||''):'');
+  /* 04/12/2026: clausola vincoli/ipoteche/fermi sulla permuta, solo sui contratti nuovi */
+  try{ if(_cond && typeof cvClausolaVincoliVale==='function' && cvClausolaVincoliVale(c)) _cond=parConPermutaVincoli(_cond); }catch(_e){}
   if(_cond){ _cond=_cond.replace(/L'acquirente, ai sensi e per gli effetti degli artt\. 1341 e 1342 c\.c\.[\s\S]*?\(clausola 13\)\.\s*/,''); }
   /* Via il titolo ripetuto in cima al testo: il documento ne stampa gia' uno. */
   try{ _cond=String(_cond||'').replace(/^\s*CONDIZIONI(\s+(PROPOSTA\s+D['\u2019]ACQUISTO|CONTRATTUALI|DI\s+VENDITA))?\s*\n+/i, ''); }catch(_e){}
@@ -35340,6 +35453,40 @@ var PARAM_DEF={ garanziaExt:PARAM_GARANZIA_EXT_DEF, condizioni:PARAM_CONDIZIONI_
   /* Provenienza clienti: frase del link WhatsApp dei social e chi puo'
      confermare la provenienza oltre all'admin (email separate da virgola) */
   waFraseSocial:'Ciao, vi scrivo dai social', fonteConfermano:'' };
+/* 04/12/2026 (Davide): la permuta con ipoteca o fermo. Prima il contratto
+   diceva solo "esente da vincoli e ipoteche", senza termine ne'
+   conseguenze: una cliente ha lasciato l'auto quattro mesi senza pagare
+   niente. La clausola si aggiunge in stampa sotto le NOTE PER PERMUTA, SOLO
+   sui contratti nuovi (fatti dopo PAR_PERMUTA_VINCOLI_DAL): i contratti
+   gia' firmati si ristampano come erano. Vale anche se il testo in
+   Parametri e' stato modificato a mano. */
+var PAR_PERMUTA_VINCOLI_DAL=Date.parse('2026-12-04T18:55:00Z');
+function cvClausolaVincoliVale(c){
+  try{
+    if(!c) return false;
+    if(c.clausolaVincoli===true) return true;
+    if(c.clausolaVincoli===false) return false;
+    var t=+(c.contrattoTs||0) || +(c.createdAt||0);
+    return t>=PAR_PERMUTA_VINCOLI_DAL;
+  }catch(e){ return false; }
+}
+var PAR_PERMUTA_VINCOLI_TIT='VINCOLI, IPOTECHE E FERMI SUL VEICOLO IN PERMUTA';
+var PAR_PERMUTA_VINCOLI=PAR_PERMUTA_VINCOLI_TIT+' — La verifica di ipoteche, fermi amministrativi e altri vincoli si effettua con visura PRA il giorno della consegna del veicolo in permuta e della firma dell’atto di vendita. '
+  +'Entro 10 (dieci) giorni dalla comunicazione che il veicolo acquistato è pronto per la consegna, il cedente si impegna a: a) firmare l’atto di vendita del veicolo ceduto in permuta; '
+  +'b) se sul veicolo risultano ipoteche, fermi amministrativi o altri vincoli, consegnare a Europa Auto Srl la quietanza di pagamento e l’assenso alla cancellazione rilasciati dal creditore o dall’ente, salvo diversi accordi scritti con Europa Auto Srl (ad esempio quando l’estinzione del finanziamento viene effettuata direttamente da Europa Auto Srl). '
+  +'I tempi di rilascio dei documenti da parte di banche, finanziarie o enti e i tempi di cancellazione presso il PRA restano a carico del cedente e non spostano il termine. '
+  +'Trascorsi i 10 giorni senza che quanto sopra sia avvenuto, il cedente riconosce a Europa Auto Srl 10,00 € per ogni giorno di ritardo a titolo di spese di deposito e custodia del veicolo. '
+  +'Trascorsi 30 (trenta) giorni dalla stessa comunicazione, la valutazione del veicolo in permuta potrà essere rivista in base al valore di mercato del momento.';
+function parConPermutaVincoli(t){
+  t=String(t==null?'':t);
+  if(!t || t.indexOf(PAR_PERMUTA_VINCOLI_TIT)>=0) return t;
+  var righe=t.split('\n'), dove=-1;
+  for(var i=0;i<righe.length;i++){ if(/^\s*Il possessore del veicolo dichiara/i.test(righe[i])){ dove=i; } }
+  if(dove<0){ for(var j=0;j<righe.length;j++){ if(/NOTE PER PERMUTA/i.test(righe[j])){ dove=j; } } }
+  if(dove<0) return t+'\n'+PAR_PERMUTA_VINCOLI;
+  righe.splice(dove+1, 0, PAR_PERMUTA_VINCOLI);
+  return righe.join('\n');
+}
 function parLoad(){ try{ var o=JSON.parse(localStorage.getItem(PARAM_KEY)||'{}'); var r={}; for(var k in PARAM_DEF){ r[k]=(o[k]!=null?o[k]:PARAM_DEF[k]); } return r; }catch(e){ return JSON.parse(JSON.stringify(PARAM_DEF)); } }
 /* parLoad restituisce solo i campi noti: qui serve il grezzo, con dentro
    updatedAt, per capire quale versione e' la piu' recente. */
@@ -38815,7 +38962,7 @@ function fcBottone(s){
     if(typeof sinVedePreventivo==='function' && !sinVedePreventivo()) return '';
     var f=s.fatturaCarr||{};
     var fatta=!!f.numero;
-    var ann=(s.fattureAnnullate||[]).length;
+    var ann=(s.fattureAnnullate||[]).length+(s.fattureStornate||[]).length;
     return '<button onclick="fcApri(\'' + s.id + '\')" style="width:100%;margin-top:8px;padding:9px;border-radius:8px;border:1px solid '
       + (fatta?'#16a34a':'#1a4fa0') + ';background:' + (fatta?'#f0fdf4':'#eff6ff') + ';color:' + (fatta?'#166534':'#1a4fa0')
       + ';font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;">'
@@ -39116,6 +39263,7 @@ function fcRender(){
       +'<button onclick="fcAnnulla(\''+_fcId+'\')" style="flex:1;padding:9px;border-radius:7px;border:1px solid #dc2626;background:#fff;color:#991b1b;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;">\u274c Annulla fattura</button>'
       +'</div></div>';
   }
+  h+=fcNcPannello(s);
   /* storico degli annullamenti: resta traccia di cosa e' stato emesso e ritirato */
   if((s.fattureAnnullate||[]).length){
     h+='<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:8px 10px;margin-bottom:12px;font-size:11px;color:#991b1b;">'
@@ -39283,6 +39431,8 @@ function fcProssimoNumero(){
   try{
     sinLoad().forEach(function(x){
       if(x.fatturaCarr && x.fatturaCarr.numero && x.fatturaCarr.anno===y && fcNum(x.fatturaCarr.numero)>max) max=fcNum(x.fatturaCarr.numero);
+      /* una fattura stornata con nota di credito resta emessa: il suo numero non torna libero */
+      (x.fattureStornate||[]).forEach(function(z){ if(z && z.anno===y && fcNum(z.numero)>max) max=fcNum(z.numero); });
     });
   }catch(e){}
   return Math.max(max, base)+1;
@@ -39295,6 +39445,7 @@ function fcNumeroUsato(num, escludiId){
     sinLoad().forEach(function(x){
       if(x.id===escludiId) return;
       if(x.fatturaCarr && x.fatturaCarr.numero && x.fatturaCarr.anno===y && fcNum(x.fatturaCarr.numero)===fcNum(num)) usato=true;
+      (x.fattureStornate||[]).forEach(function(z){ if(z && z.anno===y && fcNum(z.numero)===fcNum(num)) usato=true; });
     });
   }catch(e){}
   return usato;
@@ -39347,6 +39498,147 @@ function fcAnnulla(id){
     try{ sinRender(); }catch(e){}
     if(_fcId===id) fcRender();
   }catch(e){ alert('Errore: '+(e && e.message || e)); }
+}
+/* ===== NOTA DI CREDITO (03/12/2026) =====
+   Per correggere una fattura carrozzeria gia' emessa (e magari gia'
+   trasmessa): la fattura resta, si emette una nota di credito che la
+   storna in tutto o in parte, con un numero suo (serie "NC carrozzeria").
+   - Storno TOTALE: la fattura si chiude (resta nello storico come
+     stornata, il suo numero non torna libero) e se ne puo' generare una
+     nuova, corretta, con un numero nuovo.
+   - Storno PARZIALE: la fattura resta valida, la nota riduce l'importo
+     (es. un errore di prezzo).
+   Dati: s.noteCredito = [{ numero, anno, data, rif:{numero,anno,data},
+   tipo, totale, imponibile, iva, ivaPct, motivo, intestatario... }] */
+function fcNcProssimo(){
+  var y=fcAnno(), max=0, base=0;
+  try{ if(typeof parLoad==='function'){ base=parseInt((parLoad()['ncBaseCarrozzeria']||0),10)||0; } }catch(e){}
+  try{ sinLoad().forEach(function(x){ (x.noteCredito||[]).forEach(function(n){ if(n && n.anno===y && fcNum(n.numero)>max) max=fcNum(n.numero); }); }); }catch(e){}
+  return Math.max(max, base)+1;
+}
+function fcNcUsato(num){
+  var y=fcAnno(), u=false;
+  try{ sinLoad().forEach(function(x){ (x.noteCredito||[]).forEach(function(n){ if(n && n.anno===y && fcNum(n.numero)===fcNum(num)) u=true; }); }); }catch(e){}
+  return u;
+}
+function fcNcPannello(s){
+  var f=s.fatturaCarr||{}, h='';
+  var nc=s.noteCredito||[];
+  if(f.numero){
+    var aperto=!!window._fcNcAperto;
+    h+='<div style="border:1px solid #fde68a;background:#fffbeb;border-radius:8px;padding:10px;margin-bottom:12px;">';
+    if(!aperto){
+      h+='<div style="display:flex;align-items:center;gap:10px;"><span style="flex:1;font-size:12px;color:#92400e;">C’è un errore nella fattura n. '+f.numero+'/'+f.anno+'? Si corregge con una nota di credito.</span>'
+        +'<button onclick="window._fcNcAperto=true;fcRender()" style="flex:0 0 auto;padding:8px 12px;border-radius:7px;border:1px solid #d97706;background:#fff;color:#b45309;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;">📝 Nota di credito</button></div>';
+    } else {
+      var K=fcCalcola(s, fcTotaliDaPreventivo(s));
+      var inp='width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;font-family:inherit;font-size:13px;box-sizing:border-box;';
+      h+='<div style="font-weight:800;font-size:13px;color:#92400e;margin-bottom:8px;">📝 Nota di credito sulla fattura n. '+f.numero+'/'+f.anno+' ('+fcEu(K.tot)+' €)</div>'
+        +'<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-bottom:6px;cursor:pointer;"><input type="radio" name="fcnc_tipo" value="totale" checked onchange="document.getElementById(\'fcnc_imp_box\').style.display=\'none\'"> <span><b>Storno totale</b> — la fattura viene annullata per intero e potrai emetterne una nuova corretta (con un nuovo numero).</span></label>'
+        +'<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-bottom:8px;cursor:pointer;"><input type="radio" name="fcnc_tipo" value="parziale" onchange="document.getElementById(\'fcnc_imp_box\').style.display=\'block\'"> <span><b>Storno parziale</b> — la fattura resta, la nota toglie solo una parte dell’importo.</span></label>'
+        +'<div id="fcnc_imp_box" style="display:none;margin-bottom:8px;"><label style="display:block;font-size:10px;font-weight:700;color:#64748b;margin-bottom:3px;">IMPORTO DA STORNARE (IVA inclusa) €</label><input id="fcnc_imp" type="text" inputmode="decimal" placeholder="es. 250,00" style="'+inp+'"></div>'
+        +'<label style="display:block;font-size:10px;font-weight:700;color:#64748b;margin-bottom:3px;">MOTIVO (va scritto sulla nota)</label>'
+        +'<input id="fcnc_motivo" type="text" placeholder="es. errato intestatario / errato importo manodopera" style="'+inp+'margin-bottom:8px;">'
+        +'<div style="display:flex;gap:8px;align-items:flex-end;"><div style="flex:0 0 120px;"><label style="display:block;font-size:10px;font-weight:700;color:#64748b;margin-bottom:3px;">NUMERO NC</label><input id="fcnc_num" type="number" value="'+fcNcProssimo()+'" style="'+inp+'"></div>'
+        +'<button onclick="fcNcEmetti(\''+s.id+'\')" style="flex:1;padding:10px;border-radius:7px;border:none;background:#b45309;color:#fff;font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;">Emetti nota di credito</button>'
+        +'<button onclick="window._fcNcAperto=false;fcRender()" style="flex:0 0 auto;padding:10px 12px;border-radius:7px;border:1px solid #cbd5e1;background:#fff;color:#475569;font-family:inherit;font-weight:700;font-size:13px;cursor:pointer;">Chiudi</button></div>';
+    }
+    h+='</div>';
+  }
+  if(nc.length){
+    h+='<div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;padding:8px 10px;margin-bottom:12px;font-size:12px;color:#9a3412;">'
+      +'<b>Note di credito emesse:</b>'
+      +nc.map(function(n,i){ return '<div style="display:flex;align-items:center;gap:8px;margin-top:5px;"><span style="flex:1;">NC n. '+n.numero+'/'+n.anno+' del '+String(n.data||'').split('-').reverse().join('/')+' — '+(n.tipo==='totale'?'storno totale':'storno parziale')+' di '+fcEu(n.totale)+' € sulla fattura n. '+n.rif.numero+'/'+n.rif.anno+(n.motivo?(' · '+fcEsc(n.motivo)):'')+'</span>'
+        +'<button onclick="fcNcStampa(\''+s.id+'\','+i+')" style="flex:0 0 auto;padding:5px 9px;border-radius:6px;border:1px solid #fdba74;background:#fff;color:#9a3412;font-family:inherit;font-weight:800;font-size:11px;cursor:pointer;">🖨 Scarica</button></div>'; }).join('')
+      +'</div>';
+  }
+  return h;
+}
+function fcNcEmetti(id){
+  var s=sinById(id); if(!s || !s.fatturaCarr || !s.fatturaCarr.numero){ alert('Nessuna fattura emessa da stornare.'); return; }
+  var f=s.fatturaCarr;
+  var tipo=(document.querySelector('input[name=fcnc_tipo]:checked')||{}).value||'totale';
+  var motivo=String((document.getElementById('fcnc_motivo')||{}).value||'').trim();
+  var num=fcNum((document.getElementById('fcnc_num')||{}).value);
+  if(!motivo){ alert('Scrivi il motivo della nota di credito.'); return; }
+  if(!(num>0)){ alert('Numero della nota di credito non valido.'); return; }
+  var y=fcAnno();
+  if(fcNcUsato(num)){ alert('La nota di credito n. '+num+'/'+y+' esiste già: scegli un altro numero.'); return; }
+  var K=fcCalcola(s, fcTotaliDaPreventivo(s));
+  var totFatt=Math.round(fcNum(K.tot)*100)/100, ivaPct=fcNum(K.ivaPct)||22;
+  var totNc=totFatt;
+  if(tipo==='parziale'){
+    totNc=Math.round(fcNum(String((document.getElementById('fcnc_imp')||{}).value||'').replace(/\./g,'').replace(',','.'))*100)/100;
+    if(!(totNc>0)){ alert('Scrivi l’importo da stornare.'); return; }
+    if(totNc>=totFatt){ alert('L’importo è uguale o superiore alla fattura: usa lo storno totale.'); return; }
+  }
+  var imp=Math.round(totNc/(1+ivaPct/100)*100)/100, iva=Math.round((totNc-imp)*100)/100;
+  if(!confirm('Emetto la nota di credito n. '+num+'/'+y+'?\n\n'+(tipo==='totale'?'Storno TOTALE':'Storno PARZIALE')+' della fattura n. '+f.numero+'/'+f.anno+'\nImporto: '+fcEu(totNc)+' € (imponibile '+fcEu(imp)+' + IVA '+fcEu(iva)+')\nMotivo: '+motivo
+     +(tipo==='totale'?'\n\nLa fattura si chiude e potrai generarne una nuova, corretta, con un nuovo numero.':''))) return;
+  var list=sinLoad(), i=list.findIndex(function(x){ return x.id===id; }); if(i<0) return;
+  var oggi=new Date().toISOString().slice(0,10), chi=((typeof _currentUserEmail!=='undefined'&&_currentUserEmail)||'');
+  var nc={ numero:num, anno:y, data:oggi, ts:Date.now(), da:chi, tipo:tipo, motivo:motivo,
+    rif:{ numero:f.numero, anno:f.anno, data:f.data, totale:totFatt },
+    totale:totNc, imponibile:imp, iva:iva, ivaPct:ivaPct,
+    nome:f.nome||'', indirizzo:f.indirizzo||'', cf:f.cf||'', piva:f.piva||'' };
+  list[i].noteCredito=(list[i].noteCredito||[]).concat([nc]);
+  if(tipo==='totale'){
+    list[i].fattureStornate=(list[i].fattureStornate||[]).concat([{ numero:f.numero, anno:f.anno, data:f.data, totale:totFatt, ncNumero:num, ncAnno:y, stornataIl:oggi, da:chi }]);
+    list[i].fatturaCarr={ nome:f.nome, indirizzo:f.indirizzo, cf:f.cf, piva:f.piva, modo:f.modo, concIvaInclusa:f.concIvaInclusa };
+  }
+  list[i].updatedAt=Date.now();
+  sinSave(list);
+  try{ sinPush(list[i]); }catch(e){}
+  window._fcNcAperto=false;
+  if(typeof tcToastNew==='function') tcToastNew('📝 Nota di credito n. '+num+'/'+y+' emessa', true);
+  try{ sinRender(); }catch(e){}
+  if(_fcId===id) fcRender();
+  fcNcStampa(id, list[i].noteCredito.length-1);
+}
+function fcNcStampa(id, idx){
+  var s=sinById(id); if(!s) return;
+  var n=(s.noteCredito||[])[idx]; if(!n) return;
+  var E=(typeof sinEsc==='function')?sinEsc:fcEsc, EU=(typeof pvEu==='function')?pvEu:fcEu;
+  var pv=s.preventivo||{}, p=pv.params||{};
+  var mono='font-family:\'Courier New\',Courier,monospace;';
+  var lab='font-family:Arial,Helvetica,sans-serif;font-size:8.5px;font-weight:bold;color:#333;';
+  var cel='border:1px solid #000;padding:3px 6px;vertical-align:top;';
+  var dIt=function(d){ return E(String(d||'').split('-').reverse().join('/')); };
+  var cf=E(n.cf||n.piva||'');
+  var descr=(n.tipo==='totale'?'STORNO TOTALE':'STORNO PARZIALE')+' FATTURA N. '+n.rif.numero+'/'+n.rif.anno+' DEL '+String(n.rif.data||'').split('-').reverse().join('/');
+  var righe='<tr><td style="padding:3px 6px;">STORNO</td><td style="padding:3px 6px;">'+E(descr)+'</td><td style="padding:3px 6px;text-align:center;">NR</td><td style="padding:3px 6px;text-align:right;">1</td><td style="padding:3px 6px;text-align:right;">'+EU(n.imponibile)+'</td><td style="padding:3px 6px;text-align:right;">'+EU(n.imponibile)+'</td><td style="padding:3px 6px;text-align:center;">'+fcEu(n.ivaPct).replace(',00','')+'</td></tr>'
+    +'<tr><td style="padding:3px 6px;"></td><td style="padding:3px 6px;">MOTIVO: '+E(String(n.motivo||'').toUpperCase())+'</td><td></td><td></td><td></td><td></td><td></td></tr>';
+  for(var k=0;k<10;k++) righe+='<tr><td style="padding:3px 6px;">&nbsp;</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>';
+  var doc='<div class="fatdoc" style="'+mono+'font-size:12px;color:#000;">'
+  +'<table style="width:100%;border-collapse:collapse;margin-bottom:8px;"><tr>'
+  +'<td style="width:52%;vertical-align:top;font-family:Georgia,\'Times New Roman\',serif;">'
+  +'<div style="font-size:26px;font-weight:bold;color:#1a3d8f;">europaautosrl.it</div>'
+  +'<div style="font-size:11px;color:#1a3d8f;margin-bottom:8px;">Via Nigra 4, Paderno Dugnano</div>'
+  +'<div style="font-size:11px;font-weight:bold;color:#1a5c2a;line-height:1.35;">EUROPA AUTO SRL<br>Via Nigra, 4<br>20037 PADERNO DUGNANO (MI)<br>Tel./Fax: 029181820<br>Cod. Fiscale / P. iva 06440210968<br>R.E.A.: 1892676 - CCIA: MI</div></td>'
+  +'<td style="vertical-align:top;"><div style="border:1.5px solid #000;border-radius:8px;padding:14px 12px;min-height:120px;">'
+  +'<div style="font-size:13px;">'+E(n.nome)+'</div><div style="margin-top:14px;font-size:13px;">'+E(n.indirizzo)+'</div>'+(cf?('<div style="margin-top:6px;font-size:12px;">C.F. / P.IVA '+cf+'</div>'):'')+'</div></td></tr></table>'
+  +'<table style="width:100%;border-collapse:collapse;border:1.5px solid #000;"><tr>'
+  +'<td style="'+cel+'width:30%;"><div style="'+lab+'">&nbsp;</div><div style="margin-top:8px;font-weight:bold;">NOTA DI CREDITO</div></td>'
+  +'<td style="'+cel+'width:22%;"><div style="'+lab+'">PARTITA I.V.A.</div><div style="margin-top:8px;">'+E(n.piva||'')+'</div></td>'
+  +'<td style="'+cel+'width:16%;"><div style="'+lab+'">DATA</div><div style="margin-top:8px;">'+dIt(n.data)+'</div></td>'
+  +'<td style="'+cel+'width:16%;"><div style="'+lab+'">NUMERO</div><div style="margin-top:8px;text-align:right;">NC '+E(n.numero)+'/'+E(n.anno)+'</div></td>'
+  +'<td style="'+cel+'"><div style="'+lab+'">PAG</div><div style="margin-top:8px;">1</div></td></tr>'
+  +'<tr><td colspan="5" style="'+cel+'"><div style="'+lab+'">RIFERIMENTO</div><div style="margin-top:6px;">Fattura n. '+E(n.rif.numero)+'/'+E(n.rif.anno)+' del '+dIt(n.rif.data)+' di '+EU(n.rif.totale)+' €'
+    +' · Sinistro n. '+E(p.nsin||s.numeroSinistro||'')+' · Targa '+E(pv.targa||s.targa||'')+'</div></td></tr></table>'
+  +'<table style="width:100%;border-collapse:collapse;border:1.5px solid #000;border-top:none;">'
+  +'<thead><tr style="background:#f2f2f2;"><th style="'+cel+lab+'width:11%;">COD.ART.</th><th style="'+cel+lab+'">DESCRIZIONE</th><th style="'+cel+lab+'width:6%;">U.M</th><th style="'+cel+lab+'width:8%;">QUANTITA\'</th><th style="'+cel+lab+'width:12%;">PREZZO</th><th style="'+cel+lab+'width:12%;">IMPORTO</th><th style="'+cel+lab+'width:6%;">C.IVA</th></tr></thead>'
+  +'<tbody style="vertical-align:top;">'+righe+'</tbody></table>'
+  +'<table style="width:100%;border-collapse:collapse;border:1.5px solid #000;border-top:none;"><tr>'
+  +'<td style="'+cel+'border-top:none;width:30%;"><div style="'+lab+'">IMPONIBILE</div><div style="margin-top:6px;text-align:right;">'+EU(n.imponibile)+'</div></td>'
+  +'<td style="'+cel+'border-top:none;width:30%;"><div style="'+lab+'">IVA '+fcEu(n.ivaPct).replace(',00','')+'%</div><div style="margin-top:6px;text-align:right;">'+EU(n.iva)+'</div></td>'
+  +'<td style="'+cel+'border-top:none;"><div style="'+lab+'font-size:10px;">TOTALE NOTA DI CREDITO EURO</div><div style="margin-top:6px;display:flex;justify-content:space-between;font-size:14px;font-weight:bold;"><span>EUR</span><span>'+EU(n.totale)+'</span></div></td></tr></table>'
+  +'<div style="font-family:Arial,Helvetica,sans-serif;font-size:7.5px;color:#777;margin-top:6px;">Documento generato dal gestionale — non è il documento elettronico trasmesso allo SdI (tipo TD04).</div>'
+  +'</div>';
+  var pa=document.getElementById('sin-print');
+  if(!pa){ pa=document.createElement('div'); pa.id='sin-print'; document.body.appendChild(pa); }
+  pa.innerHTML=doc; pa.style.display='block'; document.body.classList.add('sin-printing');
+  setTimeout(function(){ try{ window.print(); }catch(e){} },200);
+  setTimeout(function(){ pa.style.display='none'; document.body.classList.remove('sin-printing'); },1500);
 }
 function fcStampa(id){
   var s=sinById(id); if(!s || !s.fatturaCarr) return;
