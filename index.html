@@ -25409,6 +25409,67 @@ function mzFotoAutoSalva(){
     }catch(e){ try{ console.warn('salvataggio automatico foto', e); }catch(_){} }
   }, 600);
 }
+/* ===== SUGGERIMENTI MARCA / MODELLO / ALLESTIMENTO (06/12/2026) =====
+   Nella scheda di un veicolo, scrivendo marca, modello e allestimento si
+   apre l'elenco di quelli gia' inseriti in passato: le auto del magazzino
+   e tutto lo storico su Supabase (anche le vendute di SICOM). Il modello
+   si filtra per la marca scritta, l'allestimento per marca e modello.
+   L'elenco si tiene in memoria un giorno. */
+var _mzSugg=null, _mzSuggInCorso=false;
+function mzSuggNorm(x){ return String(x==null?'':x).replace(/\s+/g,' ').trim().toUpperCase(); }
+function mzSuggAggiungi(db, ma, mo, al){
+  ma=mzSuggNorm(ma); mo=mzSuggNorm(mo); al=mzSuggNorm(al);
+  if(!ma) return;
+  db.marche[ma]=(db.marche[ma]||0)+1;
+  if(mo){ var km=db.modelli[ma]=db.modelli[ma]||{}; km[mo]=(km[mo]||0)+1;
+    if(al){ var ka=db.allest[ma+'|'+mo]=db.allest[ma+'|'+mo]||{}; ka[al]=(ka[al]||0)+1; } }
+}
+function mzSuggCarica(){
+  if(_mzSugg) return;
+  var db={ marche:{}, modelli:{}, allest:{} };
+  try{ var c=JSON.parse(localStorage.getItem('ea_mz_sugg')||'null'); if(c && c.ts && Date.now()-c.ts<86400000 && c.db) db=c.db; else c=null; }catch(e){ c=null; }
+  try{ (typeof mzLoad==='function'?mzLoad():[]).forEach(function(a){ if(a && !a.deleted) mzSuggAggiungi(db, a.marca, a.modello, a.allestimento); }); }catch(e){}
+  _mzSugg=db;
+  if(c || _mzSuggInCorso) return;
+  var sb=(typeof sbClient==='function')?sbClient():null; if(!sb) return;
+  _mzSuggInCorso=true;
+  var tutto={ marche:{}, modelli:{}, allest:{} }, pag=0, PASSO=1000;
+  var giro=function(){
+    sb.from('magazzino').select('ma:data->>marca,mo:data->>modello,al:data->>allestimento,del:data->>deleted').range(pag*PASSO, pag*PASSO+PASSO-1).then(function(res){
+      if(!res || res.error || !res.data){ _mzSuggInCorso=false; return; }
+      res.data.forEach(function(r){ if(String(r.del)!=='true') mzSuggAggiungi(tutto, r.ma, r.mo, r.al); });
+      if(res.data.length===PASSO && pag<20){ pag++; giro(); return; }
+      try{ (mzLoad()||[]).forEach(function(a){ if(a && !a.deleted) mzSuggAggiungi(tutto, a.marca, a.modello, a.allestimento); }); }catch(e){}
+      _mzSugg=tutto; _mzSuggInCorso=false;
+      try{ localStorage.setItem('ea_mz_sugg', JSON.stringify({ ts:Date.now(), db:tutto })); }catch(e){}
+    }, function(){ _mzSuggInCorso=false; });
+  };
+  giro();
+}
+function mzSuggLista(campo){
+  mzSuggCarica();
+  var db=_mzSugg||{ marche:{}, modelli:{}, allest:{} };
+  var g=function(id){ var el=document.getElementById(id); return el?mzSuggNorm(el.value):''; };
+  var src={};
+  if(campo==='marca') src=db.marche;
+  else if(campo==='modello'){ var ma=g('mz_marca'); if(ma && db.modelli[ma]) src=db.modelli[ma]; else Object.keys(db.modelli).forEach(function(k){ var o=db.modelli[k]; Object.keys(o).forEach(function(m){ src[m]=(src[m]||0)+o[m]; }); }); }
+  else if(campo==='allestimento'){ var k=g('mz_marca')+'|'+g('mz_modello'); src=db.allest[k]||{};
+    if(!Object.keys(src).length && g('mz_modello')){ var mo=g('mz_modello'); Object.keys(db.allest).forEach(function(kk){ if(kk.split('|')[1]===mo){ var o=db.allest[kk]; Object.keys(o).forEach(function(a){ src[a]=(src[a]||0)+o[a]; }); } }); } }
+  return Object.keys(src).sort(function(a,b){ return (src[b]-src[a]) || a.localeCompare(b); }).slice(0,200);
+}
+function mzSuggPrepara(el){
+  var campo=String(el.id||'').replace(/^mz_/,'');
+  var id='mz_sugg_'+campo, dl=document.getElementById(id);
+  if(!dl){ dl=document.createElement('datalist'); dl.id=id; document.body.appendChild(dl); }
+  dl.innerHTML=mzSuggLista(campo).map(function(t){ return '<option value="'+String(t).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')+'">'; }).join('');
+  el.setAttribute('list', id); el.setAttribute('autocomplete','off');
+}
+try{
+  document.addEventListener('focusin', function(e){
+    var t=e.target; if(!t || !t.id) return;
+    if(t.id==='mz_marca' || t.id==='mz_modello' || t.id==='mz_allestimento') mzSuggPrepara(t);
+  });
+}catch(e){}
 var MZ_ETICHETTE_SITO=['Pronta consegna','Unico proprietario','Tagliandi certificati','Tagliandata','Garanzia 24 mesi','Pari al nuovo','Full optional','Nuovo arrivo','Prezzo ribassato','Super offerta','Ultimo esemplare','Ideale neopatentati','IVA esposta','Ibrida','Elettrica','Plug-in','Gomme nuove','Cambio automatico','Pochi km','Prezzo con finanziamento','Permuta valutata al top','Promo del mese'];
 function mzEtichetteSito(a){
   var out=[], vista={};
@@ -32273,6 +32334,229 @@ function cvCheckGaranziaTagliando(){
     if(changed.length){ cvSave(list); }
   }catch(e){ console.warn('cvCheckGaranziaTagliando', e); }
 }
+/* ===== ESTENSIONE DI GARANZIA A 24 MESI: OFFERTA PER MAIL (06/12/2026) =====
+   Strategia decisa con Davide, in tre momenti:
+   1) DELIBERA: appena la delibera del finanziamento e' confermata, se il
+      contratto ha 12 mesi parte da sola la mail con l'offerta (listino con
+      sconto, valido N giorni: Parametri garExtSconto / garExtGiorni).
+   2) CONSEGNA: se non l'ha presa, sulla scheda "Da consegnare" Rudy vede il
+      promemoria per riproporla a voce, e segna com'e' andata.
+   3) SCADENZA: 60 giorni prima della fine dei 12 mesi NON parte da sola:
+      l'amministratore riceve una richiesta nell'app (alcune auto hanno dato
+      problemi) e decide se mandarla.
+   Pagamento: per ora bonifico (pagina garanzia.html con IBAN e causale);
+   il cliente preme "Ho fatto il bonifico" e arriva una mail a noi.
+   L'amministratore segna "Pagata" quando vede il bonifico.
+   Dati sulla pratica: cv.garExt = { delibera:{ts,email,prezzo,scadenza},
+   consegna:{esito,ts,da}, scadenza:{chiestaTs, decisa:'si'|'no', ts, email,
+   prezzo, scadenza}, pagataTs, pagataDa } */
+var GX_PAGINA='https://auto.europaautosrl.it/garanzia.html';
+var GX_DAL=Date.parse('2026-12-06T08:20:00Z');   /* solo i contratti fatti da qui in poi */
+function gxPrezzi(){
+  var p=(typeof parLoad==='function')?parLoad():{};
+  var lst=parseFloat(p.garanzia24)||0, sc=parseFloat(p.garExtSconto); if(isNaN(sc)) sc=10;
+  var gg=parseInt(p.garExtGiorni,10); if(!(gg>0)) gg=15;
+  var pr=Math.round(lst*(1-sc/100));
+  return { listino:lst, prezzo:pr, sconto:sc, giorni:gg };
+}
+/* 06/12/2026 (Davide): l'offerta solo sui contratti NUOVI e solo per auto
+   sotto i 50.000 km (sopra e' troppo rischioso). Km sconosciuti = no. */
+var GX_KM_MAX=50000;
+function gxKm(cv){
+  var c=[cv&&cv.km, cv&&cv.autoSnapshot&&cv.autoSnapshot.km];
+  try{ if(cv && cv.autoId && typeof mzById==='function'){ var a=mzById(cv.autoId); if(a) c.push(a.km); } }catch(e){}
+  for(var i=0;i<c.length;i++){ var n=parseFloat(String(c[i]==null?'':c[i]).replace(/\./g,'').replace(',','.')); if(!isNaN(n) && n>=0 && String(c[i]).trim()!=='') return n; }
+  return null;
+}
+function gxIdonea(cv, fase){
+  if(!cv || !cv.isContratto) return false;
+  /* prima della scadenza vale anche per i contratti vecchi (Davide, 06/12) */
+  if(fase!=='scadenza' && (+(cv.contrattoTs||0))<GX_DAL) return false;
+  var k=gxKm(cv); return k!=null && k<GX_KM_MAX;
+}
+function gxHaEstensione(cv){ return String((cv&&cv.garanziaMesi)||'')==='24' || !!(cv&&cv.garanziaMotore&&cv.garanziaMotore.acquistata) || !!(cv&&cv.garExt&&(cv.garExt.pagataTs||cv.garExt.accettazione)) || !!(cv&&cv.garExt&&cv.garExt.consegna&&cv.garExt.consegna.esito==='si'); }
+function gxDd(t){ try{ return new Date(t).toLocaleDateString('it-IT'); }catch(e){ return ''; } }
+function gxAuto(cv){ var a=cv.autoSnapshot||{}; return String(((a.marca||'')+' '+(a.modello||'')).trim()||cv.autoDesc||'auto'); }
+function gxTarga(cv){ var a=cv.autoSnapshot||{}; return cv.nuovaTarga||a.targa||''; }
+function gxMailHtml(cv, fase, pr, scad, tok){
+  var nome=(typeof eaNomeBello==='function')?eaNomeBello((cv.cliente||{}).nome||''):((cv.cliente||{}).nome||'');
+  var auto=gxAuto(cv), targa=gxTarga(cv);
+  var link=GX_PAGINA+'?c='+encodeURIComponent(cv.id)+'&k='+encodeURIComponent(tok||'');
+  var E=docEsc;
+  var intro = fase==='scadenza'
+    ? '<p>tra circa due mesi finiscono i 12 mesi di garanzia della tua <b>'+E(auto)+'</b>'+(targa?(' ('+E(targa)+')'):'')+'. Puoi ancora prolungarla di altri 12 mesi.</p>'
+    : '<p>la tua <b>'+E(auto)+'</b> è quasi pronta! Prima della consegna puoi aggiungere <b>altri 12 mesi di garanzia</b>, per un totale di 24 mesi di tranquillità.</p>';
+  var li=function(t){ return '<li style="margin:5px 0;">'+t+'</li>'; };
+  var h='<p>Ciao '+E(nome)+',</p>'+intro
+    +'<div style="border:2px solid #1a4fa0;border-radius:14px;padding:18px;margin:16px 0;background:#f8fbff;">'
+      +'<div style="font-size:17px;font-weight:800;color:#1a4fa0;">🛡️ Garanzia Europa Auto 12 + 12 mesi</div>'
+      +'<div style="font-size:14px;color:#0f172a;margin-top:8px;line-height:1.55;">Copre il guasto più grave e costoso che può capitare a un’auto: la <b>rottura del motore</b>. Rifare un motore oggi pu\u00f2 costare anche <b>7.000\u20138.000 \u20ac</b> tra ricambi e manodopera (stima sui costi medi di mercato).</div>'
+      +'<div style="font-size:14px;font-weight:800;color:#0f172a;margin-top:14px;">Cosa copre: le parti interne del motore</div>'
+      +'<div style="font-size:14px;color:#0f172a;margin-top:4px;line-height:1.55;">Monoblocco (basamento) e testata, albero motore e alberi a camme, pistoni e segmenti, bielle e bronzine, valvole con sedi e guide, punterie e bilancieri.</div>'
+      +'<div style="font-size:14px;font-weight:800;color:#0f172a;margin-top:14px;">Perché è diversa dalle solite garanzie</div>'
+      +'<ul style="margin:6px 0 0;padding-left:18px;color:#0f172a;line-height:1.5;font-size:14px;">'
+        +li('<b>Un solo interlocutore: noi.</b> Niente compagnie esterne, niente call center, niente pratiche da rincorrere.')
+        +li('<b>Interveniamo noi</b>, nella nostra officina, sulla tua auto.')
+        +li('<b>La manutenzione la facciamo noi</b>: conosciamo la tua auto dal primo giorno.')
+      +'</ul>'
+      +'<div style="font-size:12.5px;color:#64748b;margin-top:10px;line-height:1.5;"><b>Cosa non copre:</b> gli altri organi e componenti (per esempio alternatore, compressore, turbina), i problemi elettrici ed elettronici, spie e sensori. Le condizioni complete sono quelle riportate sul contratto.</div>'
+      +'<div style="margin-top:14px;font-size:14px;color:#475569;">Prezzo di listino <s>'+fcEu(pr.listino)+' €</s></div>'
+      +'<div style="font-size:30px;font-weight:900;color:#0f172a;line-height:1.1;">'+fcEu(pr.prezzo)+' € <span style="font-size:14px;font-weight:700;color:#16a34a;">-'+pr.sconto+'%</span></div>'
+      +'<div style="font-size:13px;color:#b45309;font-weight:700;margin-top:4px;">Prezzo riservato valido fino al '+E(gxDd(scad))+'</div>'
+      +'<div style="text-align:center;margin-top:16px;"><a href="'+link+'" style="display:inline-block;background:#1a4fa0;color:#fff;text-decoration:none;font-weight:800;padding:13px 26px;border-radius:10px;font-size:15px;">Attiva l’estensione</a></div>'
+    +'</div>'
+    +'<p style="font-size:13px;color:#64748b;">Per qualsiasi domanda: 02 9181820, anche su WhatsApp.</p>'
+    +'<p>A presto!<br><b>Il team di Europa Auto</b></p>';
+  return (typeof eaMailWrap==='function')?eaMailWrap(h):h;
+}
+function gxSalva(id, fn){
+  var l=cvLoad(), k=l.findIndex(function(x){ return x.id===id; }); if(k<0) return null;
+  l[k].garExt=l[k].garExt||{}; fn(l[k].garExt, l[k]); l[k].updatedAt=Date.now(); cvSave(l);
+  try{ supaUpsert('preventivi', l[k]); }catch(e){}
+  try{ if(typeof cvVendRender==='function') cvVendRender(); }catch(e){}
+  return l[k];
+}
+function gxInvia(cv, fase, cb){
+  var em=String((cv.cliente&&cv.cliente.email)||'').trim();
+  if(!/.+@.+\..+/.test(em)){ cb&&cb('manca l’email del cliente'); return; }
+  var pr=gxPrezzi(); if(!(pr.listino>0)){ cb&&cb('manca il costo della garanzia 24 mesi in Parametri'); return; }
+  var scad=Date.now()+pr.giorni*86400000;
+  var tok=''; try{ var _a=new Uint8Array(12); crypto.getRandomValues(_a); tok=Array.prototype.map.call(_a,function(x){ return ('0'+x.toString(16)).slice(-2); }).join(''); }catch(e){ tok=String(Math.random()).slice(2)+String(Date.now()); }
+  eaInviaMessaggio({ to:em, subject:(fase==='scadenza'?'🛡️ La garanzia della tua auto sta per scadere: prolungala':'🛡️ Aggiungi 12 mesi di garanzia alla tua nuova auto'), html:gxMailHtml(cv, fase, pr, scad, tok) })
+    .then(function(r){
+      if(r && r.error){ cb&&cb('errore invio: '+String(r.error).slice(0,80)); return; }
+      var nome=cvNomeCliente(cv.cliente||{})||'cliente';
+      gxSalva(cv.id, function(g, x){
+        g[fase]=Object.assign(g[fase]||{}, { ts:Date.now(), email:em, prezzo:pr.prezzo, listino:pr.listino, scadenza:scad, tok:tok });
+        x.automazioniLog=(x.automazioniLog||[]).concat([{ ts:Date.now(), tipo:'gar_ext_'+fase, via:'mail', esito:'inviata a '+em+' ('+pr.prezzo+' €)' }]).slice(-20);
+      });
+      try{ notifPush('Offerta estensione garanzia 24 mesi inviata a '+nome, '🛡️', {tipo:'auto', refId:cv.id, ruoli:['admin','staff','manager']}); }catch(e){}
+      cb&&cb(null);
+    }, function(e){ cb&&cb('errore invio: '+String((e&&e.message)||e).slice(0,80)); });
+}
+/* Controllo periodico (gestionale dell'amministratore, orario d'apertura) */
+function gxControlla(){
+  try{
+    if(!(typeof getCurrentRole==='function' && getCurrentRole()==='admin')) return;
+    try{ if(typeof window.eaIsOpen==='function' && !window.eaIsOpen(new Date())) return; }catch(e){}
+    var now=Date.now(), list=cvLoad();
+    var PRIMA=['in_attesa_pagamento','in_attesa_delibera','in_attesa_immatricolazione','da_consegnare'];
+    for(var i=0;i<list.length;i++){
+      var cv=list[i]; if(!cv || !cv.isContratto || cv.annullato || cv.deleted || (typeof eaCvTest==='function' && eaCvTest(cv))) continue;
+      if(gxHaEstensione(cv)) continue;
+      var g=cv.garExt||{};
+      /* 1) delibera confermata, prima della consegna */
+      if(gxIdonea(cv,'delibera') && PRIMA.indexOf(cv.statoVendita)>=0 && cv.finDelibera && cv.finDelibera.confermata && !g.delibera && !g.tentDel){
+        g.tentDel=now; cv.garExt=g; cv.updatedAt=now; cvSave(list);
+        (function(x){ gxInvia(x, 'delibera', function(err){ if(err){ gxSalva(x.id, function(gg){ gg.delibera={ ts:Date.now(), errore:err }; }); try{ notifPush('Offerta garanzia 24 mesi NON inviata a '+(cvNomeCliente(x.cliente||{})||'')+': '+err, '🛡️', {tipo:'auto', refId:x.id, ruoli:['admin']}); }catch(e){} } }); })(cv);
+        return;   /* una al giro */
+      }
+      /* 3) 60 giorni prima della scadenza dei 12 mesi: si CHIEDE all'amministratore */
+      if(gxIdonea(cv,'scadenza') && cv.statoVendita==='consegnato' && cv.consegnatoTs && !g.scadenza){
+        var fine=+cv.consegnatoTs + 365*86400000;
+        if(now>=fine-60*86400000 && now<fine){
+          g.scadenza={ chiestaTs:now }; cv.garExt=g; cv.updatedAt=now; cvSave(list);
+          try{ supaUpsert('preventivi', cv); }catch(e){}
+          setTimeout(function(){ gxPopup(true); }, 500);
+          try{ notifPush('Garanzia 12 mesi in scadenza il '+gxDd(fine)+' per '+(cvNomeCliente(cv.cliente||{})||'')+': mando l’offerta di estensione? (CRM › Automazioni)', '🛡️', {tipo:'auto', refId:cv.id, ruoli:['admin']}); }catch(e){}
+          return;
+        }
+      }
+    }
+  }catch(e){ console.warn('gxControlla', e); }
+}
+try{ setInterval(gxControlla, 90000); setTimeout(gxControlla, 20000); }catch(e){}
+/* POPUP del giorno: l'amministratore non apre tutti i giorni CRM >
+   Automazioni. Se ci sono offerte di scadenza da approvare, all'apertura
+   del gestionale compare una finestra con "Manda" / "Non mandare" per
+   ciascuna; "Ricordamelo domani" la fa ricomparire il giorno dopo. */
+function gxDaApprovare(){
+  var out=[];
+  try{ (cvLoad()||[]).forEach(function(cv){ var g=cv&&cv.garExt; if(g && g.scadenza && g.scadenza.chiestaTs && !g.scadenza.decisa && !gxHaEstensione(cv)) out.push(cv); }); }catch(e){}
+  return out;
+}
+function gxPopup(forza){
+  try{
+    if(!(typeof getCurrentRole==='function' && getCurrentRole()==='admin')) return;
+    var l=gxDaApprovare(); var old=document.getElementById('gx-pop');
+    if(!l.length){ if(old) old.remove(); return; }
+    var oggi=new Date().toISOString().slice(0,10);
+    var rim=''; try{ rim=localStorage.getItem('ea_gx_pop_rimanda')||''; }catch(e){}
+    if(!forza && rim===oggi) return;
+    if(old && !forza) return;
+    if(old) old.remove();
+    var E=cvEsc;
+    var m=document.createElement('div'); m.id='gx-pop';
+    m.style.cssText='position:fixed;inset:0;z-index:100070;background:rgba(15,23,42,.55);display:flex;align-items:flex-start;justify-content:center;padding:8vh 12px 12px;overflow:auto;';
+    m.innerHTML='<div style="background:#fff;border-radius:16px;max-width:560px;width:100%;overflow:hidden;box-shadow:0 30px 80px -20px rgba(15,23,42,.5);font-family:inherit;">'
+      +'<div style="background:#1a4fa0;color:#fff;padding:14px 18px;font-weight:800;font-size:15px;">\uD83D\uDEE1\uFE0F Garanzie in scadenza: mando l\u2019offerta di estensione?</div>'
+      +'<div style="padding:12px 18px;font-size:12.5px;color:#475569;">Garanzia di 12 mesi che finisce entro 60 giorni e auto sotto i 50.000 km. Se un\u2019auto ha dato problemi, scegli <b>Non mandare</b>.</div>'
+      +l.map(function(cv){ var fine=+cv.consegnatoTs+365*86400000, km=gxKm(cv);
+        return '<div style="display:flex;gap:8px;align-items:center;padding:10px 18px;border-top:1px solid #eef2f7;font-size:13px;">'
+          +'<span style="flex:1;min-width:0;"><b>'+E(cvNomeCliente(cv.cliente||{})||'')+'</b><br><span style="color:#64748b;">'+E(gxAuto(cv))+(gxTarga(cv)?(' \u00b7 '+E(gxTarga(cv))):'')+(km!=null?(' \u00b7 '+km.toLocaleString('it-IT')+' km'):'')+' \u00b7 scade il '+gxDd(fine)+'</span></span>'
+          +'<button onclick="gxDecidi(\''+cv.id+'\',true)" style="padding:8px 13px;border-radius:8px;border:none;background:#16a34a;color:#fff;font-family:inherit;font-weight:800;font-size:12.5px;cursor:pointer;">Manda</button>'
+          +'<button onclick="gxDecidi(\''+cv.id+'\',false)" style="padding:8px 13px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#475569;font-family:inherit;font-weight:700;font-size:12.5px;cursor:pointer;">Non mandare</button></div>'; }).join('')
+      +'<div style="display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid #eef2f7;background:#f8fafc;">'
+      +'<button onclick="try{localStorage.setItem(\'ea_gx_pop_rimanda\',\''+oggi+'\')}catch(e){};document.getElementById(\'gx-pop\').remove()" style="padding:9px 14px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-family:inherit;font-weight:700;font-size:13px;cursor:pointer;">Ricordamelo domani</button></div>'
+      +'</div>';
+    document.body.appendChild(m);
+  }catch(e){ console.warn('gxPopup', e); }
+}
+try{ setTimeout(function(){ gxPopup(); }, 15000); setInterval(function(){ gxPopup(); }, 30*60000); }catch(e){}
+function gxDecidi(id, si){
+  var cv=cvLoad().filter(function(x){ return x.id===id; })[0]; if(!cv) return;
+  if(!si){ gxSalva(id, function(g){ g.scadenza=Object.assign(g.scadenza||{}, { decisa:'no', decisaTs:Date.now() }); }); try{ if(_crmTab==='automazioni') crmTab('automazioni'); }catch(e){} if(document.getElementById('gx-pop')) gxPopup(true); return; }
+  if(!confirm('Mando a '+((cv.cliente&&cv.cliente.email)||'(email mancante)')+' l’offerta di estensione a 24 mesi?')) return;
+  gxSalva(id, function(g){ g.scadenza=Object.assign(g.scadenza||{}, { decisa:'si', decisaTs:Date.now() }); });
+  if(document.getElementById('gx-pop')) gxPopup(true);
+  gxInvia(cv, 'scadenza', function(err){ if(err) alert('Non inviata: '+err); try{ if(_crmTab==='automazioni') crmTab('automazioni'); }catch(e){} });
+}
+function gxConsegna(id, esito){
+  gxSalva(id, function(g){ g.consegna={ esito:esito, ts:Date.now(), da:(typeof _currentUserEmail!=='undefined'?_currentUserEmail:'') }; });
+  if(esito==='si' && typeof tcToastNew==='function') tcToastNew('🛡️ Estensione accettata: aggiungila al contratto (garanzia 24 mesi)', true);
+}
+function gxPagata(id){
+  if(!(typeof getCurrentRole==='function' && getCurrentRole()==='admin') && !eaIsContabilita()){ alert('Lo segna l’amministrazione.'); return; }
+  if(!confirm('Segno l’estensione di garanzia come PAGATA (bonifico ricevuto)?')) return;
+  gxSalva(id, function(g){ g.pagataTs=Date.now(); g.pagataDa=(typeof _currentUserEmail!=='undefined'?_currentUserEmail:''); });
+}
+/* riquadro sulle schede NON consegnate */
+function cvGarExtBox(cv){
+  try{
+    if(!cv || eaIsContabilita() || cv.statoVendita==='consegnato') return '';
+    if(!gxIdonea(cv,'delibera')) return '';
+    if(cv.garanziaMotore && cv.garanziaMotore.acquistata) return '';
+    var g=cv.garExt||{}, acc=g.accettazione;
+    if(String(cv.garanziaMesi||'')==='24' && !acc) return '';
+    var testo='';
+    if(acc) testo='\u2705 <b>Estensione firmata online</b> da '+cvEsc(acc.nome||'')+' il '+gxDd(acc.ts)+' ('+fcEu(acc.prezzo)+' \u20ac, venduta per mail: niente provvigione). Il bonifico si conferma dai pagamenti.';
+    else if(g.delibera && g.delibera.ts && !g.delibera.errore) testo='Offerta inviata per mail il '+gxDd(g.delibera.ts)+' ('+fcEu(g.delibera.prezzo)+' \u20ac, valida fino al '+gxDd(g.delibera.scadenza)+'). Se non la firma, si propone alla consegna.';
+    else if(g.delibera && g.delibera.errore) testo='\u26a0 Mail dell\u2019offerta non inviata: '+cvEsc(g.delibera.errore);
+    else if(cv.finDelibera && cv.finDelibera.confermata) testo='L\u2019offerta per mail parte a breve';
+    else testo='L\u2019offerta per mail parte quando la delibera \u00e8 confermata';
+    return '<div onclick="event.stopPropagation()" style="margin-top:10px;padding:8px 10px;border-radius:9px;background:'+(acc?'#f0fdf4':'#f8fbff')+';border:1px solid '+(acc?'#bbf7d0':'#dbeafe')+';font-size:12px;color:#1e3a8a;cursor:default;">\uD83D\uDEE1\uFE0F '+testo+'</div>';
+  }catch(e){ return ''; }
+}
+/* riga sulle schede consegnate (stile delle altre righe) */
+function cvGarExtRiga(cv, riga, lab, bt){
+  try{
+    if(String(cv.garanziaMesi||'')==='24' || (cv.garanziaMotore&&cv.garanziaMotore.acquistata)) return '';
+    if(!gxIdonea(cv,'scadenza')) return '';
+    var g=cv.garExt||{}, t='', a='';
+    var fine=cv.consegnatoTs?(+cv.consegnatoTs+365*86400000):0;
+    if(g.pagataTs) t='<span style="color:#16a34a;font-weight:700;">\u2713 estensione pagata il '+gxDd(g.pagataTs)+'</span>';
+    else if(g.accettazione) t='<span style="color:#16a34a;font-weight:700;">\u2713 firmata online il '+gxDd(g.accettazione.ts)+' \u00b7 bonifico da verificare</span>';
+    else if(g.consegna && g.consegna.esito==='si') t='<span style="color:#16a34a;font-weight:700;">✓ accettata alla consegna</span>';
+    else if(g.scadenza && g.scadenza.ts) t='offerta di scadenza inviata il '+gxDd(g.scadenza.ts);
+    else if(g.scadenza && g.scadenza.decisa==='no') t='offerta di scadenza: non mandata';
+    else if(g.scadenza && g.scadenza.chiestaTs) { t='<span style="color:#b45309;font-weight:700;">scade il '+gxDd(fine)+': mandare l’offerta?</span>';
+      if(getCurrentRole()==='admin') a='<button onclick="event.stopPropagation();gxDecidi(\''+cv.id+'\',true)" style="'+bt+'border:1px solid #86efac;background:#f0fdf4;color:#166534;">Manda</button><button onclick="event.stopPropagation();gxDecidi(\''+cv.id+'\',false)" style="'+bt+'border:1px solid #e2e8f0;background:#fff;color:#64748b;font-weight:700;">No</button>'; }
+    else t='12 mesi, fino al '+gxDd(fine)+(fine?' · te lo chiedo 60 giorni prima':'');
+    if(!g.pagataTs && ((g.scadenza&&g.scadenza.ts)||(g.delibera&&g.delibera.ts)) && getCurrentRole()==='admin')
+      a+='<button onclick="event.stopPropagation();gxPagata(\''+cv.id+'\')" style="'+bt+'border:1px solid #bfdbfe;background:#eff6ff;color:#1a4fa0;">Segna pagata</button>';
+    return '<div style="'+riga+'"><span style="'+lab+'">🛡️ Garanzia</span><span style="flex:1;min-width:0;font-size:11.5px;color:#475569;">'+t+'</span>'+a+'</div>';
+  }catch(e){ return ''; }
+}
 /* ===== PROMEMORIA TAGLIANDO PER MAIL, ALLA DATA SCELTA (30/11/2026) =====
    Sulla scheda di un'auto consegnata si sceglie il GIORNO in cui mandare al
    cliente la mail che ricorda il tagliando (es. chi ha la garanzia
@@ -35462,7 +35746,7 @@ var EA_LINK_RECENSIONI='https://g.page/r/CfP6etGmdA-yEBM/review';
    quando c'e' il pacchetto manutenzione. Si modifica dai Parametri. */
 var PARAM_PACCHETTO_MANUT_DEF = "Il Pacchetto Manutenzione comprende la manutenzione ORDINARIA del veicolo per la durata indicata, da eseguirsi presso Europa Auto S.r.l. o officina da essa indicata, previa prenotazione:\n\u2022 un tagliando all'anno (cambio olio motore e filtri: olio, aria, abitacolo, carburante, secondo il piano del costruttore);\n\u2022 freni (pastiglie e dischi) una volta ogni 40.000 km;\n\u2022 liquidi (freni, raffreddamento, servosterzo, lavavetri) e cinghie servizi secondo il piano di manutenzione del costruttore;\n\u2022 ogni altro intervento di manutenzione ordinaria previsto dal piano del costruttore nella durata del pacchetto.\nSono ESCLUSI: pneumatici, batteria, guasti meccanici ed elettrici, danni da incidente, uso improprio, negligenza o mancata manutenzione, e ogni intervento non riconducibile alla manutenzione ordinaria.\nIl pacchetto \u00e8 legato al veicolo, non \u00e8 rimborsabile n\u00e9 cedibile, e decade in caso di mancato rispetto delle scadenze di manutenzione previste dal costruttore.";
 var PARAM_GARANZIA_EXT_DEF="1. OGGETTO E DURATA. Il veicolo è coperto dalla garanzia standard di 12 (dodici) mesi dalla data di consegna. L'Estensione di Garanzia aggiunge ulteriori 12 (dodici) mesi, che decorrono dal giorno successivo alla scadenza della garanzia standard (dal 13° al 24° mese dalla consegna).\n\n2. COSA COPRE. Nei 12 mesi aggiuntivi la copertura riguarda ESCLUSIVAMENTE la rottura meccanica degli organi interni del motore, cioè: basamento (monoblocco), testata, albero motore, alberi a camme, pistoni e segmenti, bielle e bronzine, valvole e relative sedi e guide, punterie e bilancieri. È coperta soltanto la rottura che impedisce il funzionamento del motore, accertata da Europa Auto S.r.l.\n\n3. COSA NON COPRE. Sono esclusi dall'Estensione tutti gli organi esterni e ausiliari del motore e ogni altra parte del veicolo, tra cui a titolo esemplificativo: sensori, sonde, attuatori, centraline e cablaggi; spie e segnalazioni del cruscotto; turbocompressore, impianto di iniezione e iniettori, pompa carburante; alternatore, motorino di avviamento, batteria; impianto di raffreddamento (radiatore, pompa acqua, termostato); valvola EGR, filtro antiparticolato (FAP/DPF), catalizzatore e impianto di scarico; cinghie e catene di distribuzione con tenditori e pulegge; guarnizioni e paraoli; frizione, volano e cambio; materiali di consumo e parti soggette a usura. Non sono considerate rotture: accensione di spie, rumorosità, vibrazioni, perdite o consumo di olio entro i limiti indicati dal costruttore.\n\n4. CONDIZIONE DI VALIDITÀ: MANUTENZIONE PRESSO EUROPA AUTO. L'Estensione è valida solo se tutta la manutenzione ordinaria (tagliandi) del periodo di garanzia è eseguita presso la sede di Europa Auto S.r.l., nei tempi e chilometraggi previsti dal costruttore, e risulta documentata. Una manutenzione saltata, in ritardo o eseguita altrove fa decadere l'Estensione.\n\n5. ALTRE ESCLUSIONI. L'Estensione non opera per danni dovuti a: incidente, urto o evento esterno; uso improprio, competizioni, sovraccarico; mancato controllo o rabbocco di olio e liquidi; prosecuzione della marcia con spia di avaria o di temperatura accesa; rifornimento errato o carburante inquinato; ingresso di acqua nel motore; modifiche o elaborazioni non autorizzate; riparazioni eseguite da terzi senza autorizzazione scritta di Europa Auto S.r.l.\n\n6. COME SI ATTIVA. In caso di guasto il cliente deve fermare il veicolo e contattare subito Europa Auto S.r.l., prima di qualsiasi intervento. La diagnosi e la riparazione sono eseguite presso Europa Auto S.r.l. o presso un'officina da essa indicata per iscritto. Se il guasto risulta non coperto, i costi di diagnosi e smontaggio sono a carico del cliente, previo preventivo.\n\n7. LIMITI. L'Estensione copre ricambi e manodopera necessari alla riparazione, fino al valore commerciale del veicolo al momento del guasto. Non sono rimborsati traino, auto sostitutiva, fermo tecnico e danni indiretti. Europa Auto S.r.l. può scegliere se riparare o sostituire il motore con un'unità equivalente, nuova o revisionata.\n\n8. TITOLARITÀ. L'Estensione è riferita al veicolo e al cliente indicati nel presente contratto e non è trasferibile senza consenso scritto di Europa Auto S.r.l.\n\n9. DIRITTI DEL CONSUMATORE. L'Estensione è una garanzia convenzionale aggiuntiva: non riduce né sostituisce i diritti del consumatore previsti dalla garanzia legale di conformità (artt. 128 e seguenti del Codice del Consumo).";
-var PARAM_DEF={ garanziaExt:PARAM_GARANZIA_EXT_DEF, condizioni:PARAM_CONDIZIONI_DEF, condizioniFinali:PARAM_CONDIZIONI_FINALI_DEF, pacchettoManut:PARAM_PACCHETTO_MANUT_DEF, pacchettoManutDove:'condizioni', validFrom:'', validTo:'', ppMinore54:450, ppUguale54:530, ppOltre54:7, dini:130, immatricolazione:130, minivoltura:200, garanzia24:400, assicurazione:PARAM_ASSIC_DEF, linkRecensioni:EA_LINK_RECENSIONI, iban:'IT88E0344033990000001004900', maxPreparazioni:2,
+var PARAM_DEF={ garanziaExt:PARAM_GARANZIA_EXT_DEF, condizioni:PARAM_CONDIZIONI_DEF, condizioniFinali:PARAM_CONDIZIONI_FINALI_DEF, pacchettoManut:PARAM_PACCHETTO_MANUT_DEF, pacchettoManutDove:'condizioni', validFrom:'', validTo:'', ppMinore54:450, ppUguale54:530, ppOltre54:7, dini:130, immatricolazione:130, minivoltura:200, garanzia24:400, garExtSconto:10, garExtGiorni:15, assicurazione:PARAM_ASSIC_DEF, linkRecensioni:EA_LINK_RECENSIONI, iban:'IT88E0344033990000001004900', maxPreparazioni:2,
   /* I numeri stanno qui e non sparsi nel codice: quando cambiano si
      modificano una volta sola, da Parametri, e vanno a posto ovunque.
      telefono   = quello che il cliente legge e chiama
@@ -35928,6 +36212,8 @@ function parInit(){
   h+=lab('Costo immatricolazione €')+inp('par_immatricolazione',p.immatricolazione,'number');
   h+=lab('Costo minivoltura €')+inp('par_minivoltura',p.minivoltura,'number');
   h+=lab('Costo garanzia 24 mesi €')+inp('par_garanzia24',p.garanzia24,'number');
+  h+=lab('Offerta estensione per mail: sconto % sul listino')+inp('par_garExtSconto',p.garExtSconto,'number');
+  h+=lab('Offerta estensione per mail: giorni di validit\u00e0 dello sconto')+inp('par_garExtGiorni',p.garExtGiorni,'number');
   h+='<div style="font-weight:800;font-size:13px;color:#1a4fa0;text-transform:uppercase;margin:16px 0 6px;">Numerazione fatture</div>';
   h+='<div style="font-size:11px;color:#64748b;margin-bottom:8px;line-height:1.5;">Numero dell\u2019<b>ultima</b> fattura gi\u00e0 emessa quest\u2019anno per ciascuna serie: la prossima partir\u00e0 dal successivo. Lascia 0 se la serie parte da 1.</div>';
   h+=lab('Ultima fattura carrozzeria')+inp('par_fatturaBaseCarrozzeria',p.fatturaBaseCarrozzeria,'number');
@@ -35995,7 +36281,7 @@ function parTab(k){
 function parSalva(){
   var g=function(k){ var el=document.getElementById('par_'+k); return el?el.value:''; };
   var p={};
-  ['telefono','telefonoWa','telefonoPrepara','logoUrl','waFraseSocial','fonteConfermano','condizioni','condizioniFinali','garanziaExt','pacchettoManut','pacchettoManutDove','validFrom','validTo','ppMinore54','ppUguale54','ppOltre54','dini','immatricolazione','minivoltura','garanzia24','assicurazione','iban','maxPreparazioni','fatturaBaseCarrozzeria','fatturaBaseTagliandi','linkRecensioni'].forEach(function(k){ p[k]=g(k); });
+  ['telefono','telefonoWa','telefonoPrepara','logoUrl','waFraseSocial','fonteConfermano','condizioni','condizioniFinali','garanziaExt','pacchettoManut','pacchettoManutDove','validFrom','validTo','ppMinore54','ppUguale54','ppOltre54','dini','immatricolazione','minivoltura','garanzia24','garExtSconto','garExtGiorni','assicurazione','iban','maxPreparazioni','fatturaBaseCarrozzeria','fatturaBaseTagliandi','linkRecensioni'].forEach(function(k){ p[k]=g(k); });
   p.updatedAt=Date.now(); p.id='parametri';
   /* Anche se il locale e' pieno i parametri devono partire per il cloud:
      e' li' che li leggono gli altri. Prima si salva su Supabase, poi si
@@ -45056,6 +45342,7 @@ function cvVendCard(cv){
         return '<div onclick="event.stopPropagation()" style="margin-top:10px;padding-top:8px;border-top:1px dashed #e2e8f0;display:flex;flex-direction:column;gap:4px;cursor:default;">'
           +hRec
           +(eaIsContabilita() ? '' : cvTagRiga(cv, riga, lab, bt))
+          +(eaIsContabilita() ? '' : cvGarExtRiga(cv, riga, lab, bt))
           +cvRecBuonoRiga(cv, riga, lab, bt)
           +'</div>';
       })()
@@ -45187,6 +45474,7 @@ function cvVendCard(cv){
     +'<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;"><div onclick="event.stopPropagation();'+_apriScheda+'" style="cursor:pointer;flex:1;min-width:0;"><div style="font-weight:800;font-size:15px;color:#0f172a;">'+eaClienteLink(cvEsc(cvNomeCliente(cv.cliente)||'(cliente)'), cv.cliente, cv.clienteKey)+'</div>'+cvVeicoloLink(cv)+'</div><div style="display:flex;gap:5px;align-items:center;flex:0 0 auto;">'+firmaTag+'<div '+(_delDaStato?('onclick="event.stopPropagation();cvDeliberaForm(\''+cv.id+'\')" title="Inserisci i dati della delibera"'):'')+' style="font-size:10px;font-weight:800;padding:4px 9px;border-radius:20px;background:'+sb[0]+';color:'+sb[1]+';white-space:nowrap;'+(_delDaStato?'cursor:pointer;border:1px solid #fdba74;':'')+'">'+sb[2]+(_delDaStato?' \u203a':'')+'</div></div></div>'
     +recap+cvFirmaBottone(cv)
     +cvPagPannello(cv)
+    +cvGarExtBox(cv)
     +azione+stampe+annulla+demoDel+'</div>';
 }
 
@@ -49923,6 +50211,7 @@ function crmRenderAutomazioni(){
     ['\u2709\ufe0f','Mail del preventivo','Parte da sola all\u2019ora programmata, se non \u00e8 stata bloccata o inviata prima.'],
     ['\ud83d\udd27','Garanzia Motore: tagliando','11 mesi dopo la consegna: WhatsApp automatico dal numero aziendale (modello Meta \u201ctagliando_garanzia\u201d). Se Meta lo rifiuta, promemoria alla vendita con il testo pronto.'],
     ['\u2b50','Richiesta recensione','Dalla scheda consegnate, a mano, via WhatsApp o mail.'],
+    ['\uD83D\uDEE1\uFE0F','Estensione garanzia 24 mesi','Auto sotto i 50.000 km. 1) Delibera confermata (contratti nuovi): mail con l\u2019offerta, firma online con codice e bonifico; se l\u2019auto non \u00e8 consegnata la garanzia entra nel contratto, senza provvigione. 2) Alla consegna la propone Rudy (finestra di consegna). 3) 60 giorni prima della fine dei 12 mesi (anche contratti vecchi): finestra all\u2019apertura del gestionale, parte solo se approvi.'],
     ['\uD83D\uDD27','Promemoria tagliando per mail','Nel giorno scelto sulla scheda dell\u2019auto consegnata (riga \u201cTagliando\u201d) parte da solo la mail che ricorda di prenotare il tagliando.'],
     ['\ud83d\udcc5','Promemoria pipeline','Contatti nuovi, da ricontattare o trattative ferme: li vedi in Dashboard, calcolati sul tempo trascorso.'],
     ['\ud83c\udfac','Video dell\u2019auto col preventivo','Nella mail del preventivo (un\u2019ora dopo) c\u2019\u00e8 il riquadro \u201cEffettuiamo un video ad ogni veicolo \u2014 Guardalo ora!\u201d, se l\u2019auto ha il video in magazzino. Su WhatsApp il video non viene pi\u00f9 inviato.']
@@ -49933,6 +50222,18 @@ function crmRenderAutomazioni(){
   var att=(typeof notifAutomazioniAttive==='function')?notifAutomazioniAttive():[];
   h+='<div style="background:#fff;border:1px solid #e8ecf1;border-radius:16px;padding:18px;margin-bottom:14px;"><div style="font-weight:800;font-size:15px;margin-bottom:8px;">\u23f3 In attesa ('+att.length+')</div>'
     +(att.length?att.map(function(a){ return '<div style="display:flex;gap:8px;padding:7px 0;border-bottom:1px solid #f1f5f9;font-size:13px;"><span>'+a.icon+'</span><span>'+E(a.testo)+'</span></div>'; }).join(''):'<div style="font-size:13px;color:#94a3b8;">Niente in attesa.</div>')+'</div>';
+  var gxDa=[];
+  try{ (cvLoad()||[]).forEach(function(cv){ var g=cv&&cv.garExt; if(g && g.scadenza && g.scadenza.chiestaTs && !g.scadenza.decisa && !g.pagataTs && String(cv.garanziaMesi||'')!=='24') gxDa.push(cv); }); }catch(e){}
+  if(gxDa.length){
+    h+='<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:16px;padding:18px;margin-bottom:14px;"><div style="font-weight:800;font-size:15px;margin-bottom:8px;">\uD83D\uDEE1\uFE0F Da approvare: offerta estensione garanzia ('+gxDa.length+')</div>'
+      +'<div style="font-size:12px;color:#92400e;margin-bottom:8px;">Garanzia di 12 mesi in scadenza tra meno di 60 giorni. Mandi l\u2019offerta? (Se l\u2019auto ha dato problemi, meglio di no.)</div>'
+      +gxDa.map(function(cv){ var fine=+cv.consegnatoTs+365*86400000;
+        return '<div style="display:flex;gap:10px;align-items:center;padding:7px 0;border-top:1px solid #fde68a;font-size:13px;">'
+          +'<span style="flex:1;min-width:0;"><b>'+E(cvNomeCliente(cv.cliente||{})||'')+'</b> \u00b7 '+E(gxAuto(cv))+' \u00b7 scade il '+gxDd(fine)+'</span>'
+          +'<button onclick="gxDecidi(\''+cv.id+'\',true)" style="padding:6px 12px;border-radius:7px;border:none;background:#16a34a;color:#fff;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;">Manda</button>'
+          +'<button onclick="gxDecidi(\''+cv.id+'\',false)" style="padding:6px 12px;border-radius:7px;border:1px solid #cbd5e1;background:#fff;color:#475569;font-family:inherit;font-weight:700;font-size:12px;cursor:pointer;">Non mandare</button></div>'; }).join('')
+      +'</div>';
+  }
   var prog=[];
   try{ (cvLoad()||[]).forEach(function(cv){ var p=cv&&cv.promTagliando; if(p && p.data && !p.inviatoTs && !cv.deleted) prog.push(cv); }); }catch(e){}
   prog.sort(function(a,b){ return String(a.promTagliando.data).localeCompare(String(b.promTagliando.data)); });
@@ -49954,7 +50255,7 @@ function crmRenderAutomazioni(){
     });
   }catch(e){}
   log.sort(function(a,b){ return (b.ts||0)-(a.ts||0); });
-  var nomi={ mail_tagliando:'Promemoria tagliando (mail)', garanzia_tagliando:'Garanzia Motore \u2014 tagliando', wa_preventivo:'WhatsApp preventivo', mail_preventivo:'Mail preventivo', recensione:'Richiesta recensione' };
+  var nomi={ gar_ext_delibera:'Offerta garanzia 24 mesi (dopo delibera)', gar_ext_scadenza:'Offerta garanzia 24 mesi (prima della scadenza)', mail_tagliando:'Promemoria tagliando (mail)', garanzia_tagliando:'Garanzia Motore \u2014 tagliando', wa_preventivo:'WhatsApp preventivo', mail_preventivo:'Mail preventivo', recensione:'Richiesta recensione' };
   h+='<div style="background:#fff;border:1px solid #e8ecf1;border-radius:16px;padding:18px;"><div style="font-weight:800;font-size:15px;margin-bottom:8px;">\ud83d\udce4 Invii ('+log.length+')</div>';
   if(!log.length) h+='<div style="font-size:13px;color:#94a3b8;">Ancora nessun invio registrato.</div>';
   log.slice(0,80).forEach(function(v){
