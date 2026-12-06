@@ -32352,12 +32352,40 @@ function cvCheckGaranziaTagliando(){
    prezzo, scadenza}, pagataTs, pagataDa } */
 var GX_PAGINA='https://auto.europaautosrl.it/garanzia.html';
 var GX_DAL=Date.parse('2026-12-06T08:20:00Z');   /* solo i contratti fatti da qui in poi */
-function gxPrezzi(){
-  var p=(typeof parLoad==='function')?parLoad():{};
-  var lst=parseFloat(p.garanzia24)||0, sc=parseFloat(p.garExtSconto); if(isNaN(sc)) sc=10;
+function gxPrezzi(fase, pIn){
+  var p=pIn||((typeof parLoad==='function')?parLoad():{});
+  var lst=parseFloat(p.garanzia24)||0;
+  var sc=parseFloat(fase==='scadenza'?(p.garExtScontoScad!=null&&p.garExtScontoScad!==''?p.garExtScontoScad:p.garExtSconto):p.garExtSconto); if(isNaN(sc)) sc=10;
+  var euro=(String(p.garExtScontoTipo||'%')!=='%');
   var gg=parseInt(p.garExtGiorni,10); if(!(gg>0)) gg=15;
-  var pr=Math.round(lst*(1-sc/100));
-  return { listino:lst, prezzo:pr, sconto:sc, giorni:gg };
+  var pr=euro ? Math.max(0, Math.round(lst-sc)) : Math.round(lst*(1-sc/100));
+  return { listino:lst, prezzo:pr, sconto:sc, euro:euro, etichetta:(sc>0?('-'+(euro?(fcEu(sc).replace(',00','')+' \u20ac'):(sc+'%'))):''), giorni:gg };
+}
+function gxParAnteprima(){
+  var el=document.getElementById('gx-par-ant'); if(!el) return;
+  var g=function(id){ var e=document.getElementById(id); return e?e.value:''; };
+  var p={ garanzia24:g('par_garanzia24'), garExtSconto:g('par_garExtSconto'), garExtScontoScad:g('par_garExtScontoScad'), garExtScontoTipo:g('par_garExtScontoTipo'), garExtGiorni:g('par_garExtGiorni') };
+  var a=gxPrezzi('delibera',p), b=gxPrezzi('scadenza',p);
+  el.innerHTML='Anteprima: dopo la delibera <b>'+fcEu(a.prezzo)+' \u20ac</b> '+(a.etichetta?('('+a.etichetta+')'):'')+' \u00b7 prima della scadenza <b>'+fcEu(b.prezzo)+' \u20ac</b> '+(b.etichetta?('('+b.etichetta+')'):'')+' \u00b7 listino '+fcEu(a.listino)+' \u20ac';
+}
+/* PROVA: crea una pratica di prova (cliente TEST, esclusa da statistiche e
+   automazioni) con la tua mail e ti manda l'offerta vera: apri la mail dal
+   telefono, firmi, vedi il bonifico. Poi la pratica si elimina. */
+function gxProva(){
+  if(!(typeof getCurrentRole==='function' && getCurrentRole()==='admin')){ alert('Solo l\u2019amministratore.'); return; }
+  var em=String(prompt('A quale indirizzo mando la mail di prova?', (typeof _currentUserEmail!=='undefined'&&_currentUserEmail)||'')||'').trim();
+  if(!/.+@.+\..+/.test(em)) return;
+  var pr=gxPrezzi('delibera'); if(!(pr.listino>0)){ alert('Prima scrivi il costo della garanzia 24 mesi e premi Salva.'); return; }
+  var id='cv_provagar_'+Date.now();
+  var cv={ id:id, createdAt:Date.now(), updatedAt:Date.now(), isContratto:true, contrattoTs:Date.now(), statoVendita:'da_consegnare', garanziaMesi:'12', km:'20000',
+    cliente:{ nome:'DAVIDE', cognome:'TEST', email:em }, autoSnapshot:{ marca:'FIAT', modello:'PANDA (PROVA)', targa:'PROVA01', km:'20000' }, pagamenti:[], venditore:'Prova', note:'Pratica di prova per la firma dell\u2019estensione di garanzia: si pu\u00f2 eliminare.' };
+  var l=cvLoad(); l.push(cv); cvSave(l);
+  Promise.resolve(typeof supaUpsert==='function'?supaUpsert('preventivi', cv):true).then(function(){
+    gxInvia(cv, 'delibera', function(err){
+      if(err){ alert('Mail di prova non inviata: '+err); return; }
+      alert('Mail di prova inviata a '+em+'.\n\nAprila dal telefono, premi \u00abAttiva l\u2019estensione\u00bb e firma. Poi in Vendite \u203a Da consegnare trovi la pratica DAVIDE TEST con la garanzia 24 mesi e la riga del bonifico.\n\nFinita la prova puoi eliminarla.');
+    });
+  });
 }
 /* 06/12/2026 (Davide): l'offerta solo sui contratti NUOVI e solo per auto
    sotto i 50.000 km (sopra e' troppo rischioso). Km sconosciuti = no. */
@@ -32401,7 +32429,7 @@ function gxMailHtml(cv, fase, pr, scad, tok){
       +'</ul>'
       +'<div style="font-size:12.5px;color:#64748b;margin-top:10px;line-height:1.5;"><b>Cosa non copre:</b> gli altri organi e componenti (per esempio alternatore, compressore, turbina), i problemi elettrici ed elettronici, spie e sensori. Le condizioni complete sono quelle riportate sul contratto.</div>'
       +'<div style="margin-top:14px;font-size:14px;color:#475569;">Prezzo di listino <s>'+fcEu(pr.listino)+' €</s></div>'
-      +'<div style="font-size:30px;font-weight:900;color:#0f172a;line-height:1.1;">'+fcEu(pr.prezzo)+' € <span style="font-size:14px;font-weight:700;color:#16a34a;">-'+pr.sconto+'%</span></div>'
+      +'<div style="font-size:30px;font-weight:900;color:#0f172a;line-height:1.1;">'+fcEu(pr.prezzo)+' € <span style="font-size:14px;font-weight:700;color:#16a34a;">'+E(pr.etichetta)+'</span></div>'
       +'<div style="font-size:13px;color:#b45309;font-weight:700;margin-top:4px;">Prezzo riservato valido fino al '+E(gxDd(scad))+'</div>'
       +'<div style="text-align:center;margin-top:16px;"><a href="'+link+'" style="display:inline-block;background:#1a4fa0;color:#fff;text-decoration:none;font-weight:800;padding:13px 26px;border-radius:10px;font-size:15px;">Attiva l’estensione</a></div>'
     +'</div>'
@@ -32419,7 +32447,7 @@ function gxSalva(id, fn){
 function gxInvia(cv, fase, cb){
   var em=String((cv.cliente&&cv.cliente.email)||'').trim();
   if(!/.+@.+\..+/.test(em)){ cb&&cb('manca l’email del cliente'); return; }
-  var pr=gxPrezzi(); if(!(pr.listino>0)){ cb&&cb('manca il costo della garanzia 24 mesi in Parametri'); return; }
+  var pr=gxPrezzi(fase); if(!(pr.listino>0)){ cb&&cb('manca il costo della garanzia 24 mesi in Parametri'); return; }
   var scad=Date.now()+pr.giorni*86400000;
   var tok=''; try{ var _a=new Uint8Array(12); crypto.getRandomValues(_a); tok=Array.prototype.map.call(_a,function(x){ return ('0'+x.toString(16)).slice(-2); }).join(''); }catch(e){ tok=String(Math.random()).slice(2)+String(Date.now()); }
   eaInviaMessaggio({ to:em, subject:(fase==='scadenza'?'🛡️ La garanzia della tua auto sta per scadere: prolungala':'🛡️ Aggiungi 12 mesi di garanzia alla tua nuova auto'), html:gxMailHtml(cv, fase, pr, scad, tok) })
@@ -35746,7 +35774,7 @@ var EA_LINK_RECENSIONI='https://g.page/r/CfP6etGmdA-yEBM/review';
    quando c'e' il pacchetto manutenzione. Si modifica dai Parametri. */
 var PARAM_PACCHETTO_MANUT_DEF = "Il Pacchetto Manutenzione comprende la manutenzione ORDINARIA del veicolo per la durata indicata, da eseguirsi presso Europa Auto S.r.l. o officina da essa indicata, previa prenotazione:\n\u2022 un tagliando all'anno (cambio olio motore e filtri: olio, aria, abitacolo, carburante, secondo il piano del costruttore);\n\u2022 freni (pastiglie e dischi) una volta ogni 40.000 km;\n\u2022 liquidi (freni, raffreddamento, servosterzo, lavavetri) e cinghie servizi secondo il piano di manutenzione del costruttore;\n\u2022 ogni altro intervento di manutenzione ordinaria previsto dal piano del costruttore nella durata del pacchetto.\nSono ESCLUSI: pneumatici, batteria, guasti meccanici ed elettrici, danni da incidente, uso improprio, negligenza o mancata manutenzione, e ogni intervento non riconducibile alla manutenzione ordinaria.\nIl pacchetto \u00e8 legato al veicolo, non \u00e8 rimborsabile n\u00e9 cedibile, e decade in caso di mancato rispetto delle scadenze di manutenzione previste dal costruttore.";
 var PARAM_GARANZIA_EXT_DEF="1. OGGETTO E DURATA. Il veicolo è coperto dalla garanzia standard di 12 (dodici) mesi dalla data di consegna. L'Estensione di Garanzia aggiunge ulteriori 12 (dodici) mesi, che decorrono dal giorno successivo alla scadenza della garanzia standard (dal 13° al 24° mese dalla consegna).\n\n2. COSA COPRE. Nei 12 mesi aggiuntivi la copertura riguarda ESCLUSIVAMENTE la rottura meccanica degli organi interni del motore, cioè: basamento (monoblocco), testata, albero motore, alberi a camme, pistoni e segmenti, bielle e bronzine, valvole e relative sedi e guide, punterie e bilancieri. È coperta soltanto la rottura che impedisce il funzionamento del motore, accertata da Europa Auto S.r.l.\n\n3. COSA NON COPRE. Sono esclusi dall'Estensione tutti gli organi esterni e ausiliari del motore e ogni altra parte del veicolo, tra cui a titolo esemplificativo: sensori, sonde, attuatori, centraline e cablaggi; spie e segnalazioni del cruscotto; turbocompressore, impianto di iniezione e iniettori, pompa carburante; alternatore, motorino di avviamento, batteria; impianto di raffreddamento (radiatore, pompa acqua, termostato); valvola EGR, filtro antiparticolato (FAP/DPF), catalizzatore e impianto di scarico; cinghie e catene di distribuzione con tenditori e pulegge; guarnizioni e paraoli; frizione, volano e cambio; materiali di consumo e parti soggette a usura. Non sono considerate rotture: accensione di spie, rumorosità, vibrazioni, perdite o consumo di olio entro i limiti indicati dal costruttore.\n\n4. CONDIZIONE DI VALIDITÀ: MANUTENZIONE PRESSO EUROPA AUTO. L'Estensione è valida solo se tutta la manutenzione ordinaria (tagliandi) del periodo di garanzia è eseguita presso la sede di Europa Auto S.r.l., nei tempi e chilometraggi previsti dal costruttore, e risulta documentata. Una manutenzione saltata, in ritardo o eseguita altrove fa decadere l'Estensione.\n\n5. ALTRE ESCLUSIONI. L'Estensione non opera per danni dovuti a: incidente, urto o evento esterno; uso improprio, competizioni, sovraccarico; mancato controllo o rabbocco di olio e liquidi; prosecuzione della marcia con spia di avaria o di temperatura accesa; rifornimento errato o carburante inquinato; ingresso di acqua nel motore; modifiche o elaborazioni non autorizzate; riparazioni eseguite da terzi senza autorizzazione scritta di Europa Auto S.r.l.\n\n6. COME SI ATTIVA. In caso di guasto il cliente deve fermare il veicolo e contattare subito Europa Auto S.r.l., prima di qualsiasi intervento. La diagnosi e la riparazione sono eseguite presso Europa Auto S.r.l. o presso un'officina da essa indicata per iscritto. Se il guasto risulta non coperto, i costi di diagnosi e smontaggio sono a carico del cliente, previo preventivo.\n\n7. LIMITI. L'Estensione copre ricambi e manodopera necessari alla riparazione, fino al valore commerciale del veicolo al momento del guasto. Non sono rimborsati traino, auto sostitutiva, fermo tecnico e danni indiretti. Europa Auto S.r.l. può scegliere se riparare o sostituire il motore con un'unità equivalente, nuova o revisionata.\n\n8. TITOLARITÀ. L'Estensione è riferita al veicolo e al cliente indicati nel presente contratto e non è trasferibile senza consenso scritto di Europa Auto S.r.l.\n\n9. DIRITTI DEL CONSUMATORE. L'Estensione è una garanzia convenzionale aggiuntiva: non riduce né sostituisce i diritti del consumatore previsti dalla garanzia legale di conformità (artt. 128 e seguenti del Codice del Consumo).";
-var PARAM_DEF={ garanziaExt:PARAM_GARANZIA_EXT_DEF, condizioni:PARAM_CONDIZIONI_DEF, condizioniFinali:PARAM_CONDIZIONI_FINALI_DEF, pacchettoManut:PARAM_PACCHETTO_MANUT_DEF, pacchettoManutDove:'condizioni', validFrom:'', validTo:'', ppMinore54:450, ppUguale54:530, ppOltre54:7, dini:130, immatricolazione:130, minivoltura:200, garanzia24:400, garExtSconto:10, garExtGiorni:15, assicurazione:PARAM_ASSIC_DEF, linkRecensioni:EA_LINK_RECENSIONI, iban:'IT88E0344033990000001004900', maxPreparazioni:2,
+var PARAM_DEF={ garanziaExt:PARAM_GARANZIA_EXT_DEF, condizioni:PARAM_CONDIZIONI_DEF, condizioniFinali:PARAM_CONDIZIONI_FINALI_DEF, pacchettoManut:PARAM_PACCHETTO_MANUT_DEF, pacchettoManutDove:'condizioni', validFrom:'', validTo:'', ppMinore54:450, ppUguale54:530, ppOltre54:7, dini:130, immatricolazione:130, minivoltura:200, garanzia24:400, garExtSconto:10, garExtScontoScad:10, garExtScontoTipo:'%', garExtGiorni:15, assicurazione:PARAM_ASSIC_DEF, linkRecensioni:EA_LINK_RECENSIONI, iban:'IT88E0344033990000001004900', maxPreparazioni:2,
   /* I numeri stanno qui e non sparsi nel codice: quando cambiano si
      modificano una volta sola, da Parametri, e vanno a posto ovunque.
      telefono   = quello che il cliente legge e chiama
@@ -36212,8 +36240,19 @@ function parInit(){
   h+=lab('Costo immatricolazione €')+inp('par_immatricolazione',p.immatricolazione,'number');
   h+=lab('Costo minivoltura €')+inp('par_minivoltura',p.minivoltura,'number');
   h+=lab('Costo garanzia 24 mesi €')+inp('par_garanzia24',p.garanzia24,'number');
-  h+=lab('Offerta estensione per mail: sconto % sul listino')+inp('par_garExtSconto',p.garExtSconto,'number');
-  h+=lab('Offerta estensione per mail: giorni di validit\u00e0 dello sconto')+inp('par_garExtGiorni',p.garExtGiorni,'number');
+  /* 06/12/2026: sconto dell'offerta per mail, personalizzabile per momento */
+  var _gxSel=String(p.garExtScontoTipo||'%');
+  h+='<div style="border:1px solid #dbeafe;background:#f8fbff;border-radius:10px;padding:12px;margin:10px 0;">'
+    +'<div style="font-weight:800;font-size:13px;color:#1a4fa0;margin-bottom:4px;">\uD83D\uDEE1\uFE0F Offerta estensione garanzia per mail</div>'
+    +'<div style="font-size:11.5px;color:#64748b;margin-bottom:6px;">Lo sconto si applica al costo della garanzia 24 mesi qui sopra.</div>'
+    +lab('Tipo di sconto')+'<select id="par_garExtScontoTipo" onchange="gxParAnteprima()" style="width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;font-size:14px;background:#fff;"><option value="%"'+(_gxSel==='%'?' selected':'')+'>Percentuale (%)</option><option value="\u20ac"'+(_gxSel!=='%'?' selected':'')+'>Importo fisso (\u20ac)</option></select>'
+    +lab('Sconto nella mail dopo la delibera (prima della consegna)')+inp('par_garExtSconto',p.garExtSconto,'number')
+    +lab('Sconto nella mail prima della scadenza dei 12 mesi')+inp('par_garExtScontoScad',p.garExtScontoScad,'number')
+    +lab('Giorni di validit\u00e0 del prezzo scontato')+inp('par_garExtGiorni',p.garExtGiorni,'number')
+    +'<div id="gx-par-ant" style="font-size:12.5px;color:#0f172a;margin-top:8px;"></div>'
+    +'<button type="button" onclick="gxProva()" style="margin-top:10px;width:100%;padding:10px;border-radius:8px;border:1px dashed #1a4fa0;background:#fff;color:#1a4fa0;font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;">\uD83E\uDDEA Mandami una mail di prova (per provare la firma)</button>'
+    +'</div>';
+  setTimeout(function(){ try{ gxParAnteprima(); ['par_garanzia24','par_garExtSconto','par_garExtScontoScad'].forEach(function(id){ var e=document.getElementById(id); if(e) e.addEventListener('input', gxParAnteprima); }); }catch(e){} }, 0);
   h+='<div style="font-weight:800;font-size:13px;color:#1a4fa0;text-transform:uppercase;margin:16px 0 6px;">Numerazione fatture</div>';
   h+='<div style="font-size:11px;color:#64748b;margin-bottom:8px;line-height:1.5;">Numero dell\u2019<b>ultima</b> fattura gi\u00e0 emessa quest\u2019anno per ciascuna serie: la prossima partir\u00e0 dal successivo. Lascia 0 se la serie parte da 1.</div>';
   h+=lab('Ultima fattura carrozzeria')+inp('par_fatturaBaseCarrozzeria',p.fatturaBaseCarrozzeria,'number');
@@ -36281,7 +36320,7 @@ function parTab(k){
 function parSalva(){
   var g=function(k){ var el=document.getElementById('par_'+k); return el?el.value:''; };
   var p={};
-  ['telefono','telefonoWa','telefonoPrepara','logoUrl','waFraseSocial','fonteConfermano','condizioni','condizioniFinali','garanziaExt','pacchettoManut','pacchettoManutDove','validFrom','validTo','ppMinore54','ppUguale54','ppOltre54','dini','immatricolazione','minivoltura','garanzia24','garExtSconto','garExtGiorni','assicurazione','iban','maxPreparazioni','fatturaBaseCarrozzeria','fatturaBaseTagliandi','linkRecensioni'].forEach(function(k){ p[k]=g(k); });
+  ['telefono','telefonoWa','telefonoPrepara','logoUrl','waFraseSocial','fonteConfermano','condizioni','condizioniFinali','garanziaExt','pacchettoManut','pacchettoManutDove','validFrom','validTo','ppMinore54','ppUguale54','ppOltre54','dini','immatricolazione','minivoltura','garanzia24','garExtSconto','garExtScontoScad','garExtScontoTipo','garExtGiorni','assicurazione','iban','maxPreparazioni','fatturaBaseCarrozzeria','fatturaBaseTagliandi','linkRecensioni'].forEach(function(k){ p[k]=g(k); });
   p.updatedAt=Date.now(); p.id='parametri';
   /* Anche se il locale e' pieno i parametri devono partire per il cloud:
      e' li' che li leggono gli altri. Prima si salva su Supabase, poi si
