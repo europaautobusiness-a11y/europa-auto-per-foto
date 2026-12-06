@@ -32639,7 +32639,7 @@ function gxKm(cv){
   return null;
 }
 function gxIdonea(cv, fase){
-  if(!cv || !cv.isContratto) return false;
+  if(!gxEContratto(cv)) return false;
   /* prima della scadenza vale anche per i contratti vecchi (Davide, 06/12) */
   if(fase!=='scadenza' && (+(cv.contrattoTs||0))<GX_DAL) return false;
   var k=gxKm(cv); return k!=null && k<GX_KM_MAX;
@@ -32672,14 +32672,27 @@ function gxZonaAuto(cv){ return GX_PROV_AUTO.indexOf(gxProvincia(cv))>=0; }
 /* 06/12/2026: i contratti vecchi (importati da Sicom o fatti prima della
    gestione delle consegne) spesso non hanno la data di consegna: si usa la
    data del contratto, segnalata come "consegna stimata". */
+/* data del contratto anche per gli importati, che possono averla scritta come testo */
+function gxDataTs(cv){
+  if(!cv) return 0;
+  if(+cv.contrattoTs) return +cv.contrattoTs;
+  var campi=['dataContratto','dataVendita','data','dataDoc','dataFattura','dataConsegna'];
+  for(var i=0;i<campi.length;i++){ var v=cv[campi[i]]; if(!v) continue;
+    if(typeof v==='number' && v>1e11) return v;
+    var m=String(v).match(/^(\d{4})-(\d{2})-(\d{2})/); if(m) return Date.parse(m[1]+'-'+m[2]+'-'+m[3]+'T12:00:00');
+    m=String(v).match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})/); if(m) return Date.parse(m[3]+'-'+('0'+m[2]).slice(-2)+'-'+('0'+m[1]).slice(-2)+'T12:00:00'); }
+  return +(cv.createdAt||0);
+}
 function gxConsTs(cv){
   if(!cv) return 0;
   if(+cv.consegnatoTs) return +cv.consegnatoTs;
-  var t=+(cv.contrattoTs||cv.createdAt||0); if(!t) return 0;
+  var dc=cv.dataConsegna; if(dc){ var m=String(dc).match(/^(\d{4})-(\d{2})-(\d{2})/)||null; if(m) return Date.parse(m[1]+'-'+m[2]+'-'+m[3]+'T12:00:00'); }
+  var t=gxDataTs(cv); if(!t) return 0;
   var storico=(typeof cvIsStorico==='function' && cvIsStorico(cv));
   if(cv.statoVendita==='consegnato' || storico || (!cv.statoVendita && Date.now()-t>90*86400000)) return t;
   return 0;
 }
+function gxEContratto(cv){ return !!cv && (cv.isContratto===true || cv.origine==='sicom'); }
 function gxConsStimata(cv){ return !(+(cv&&cv.consegnatoTs)) && gxConsTs(cv)>0; }
 function gxConsegnato(cv){ return !!cv && !cv.annullato && (cv.statoVendita==='consegnato' || (gxConsTs(cv)>0 && ['in_attesa_pagamento','in_attesa_delibera','in_attesa_immatricolazione','da_consegnare','in_attesa_firma'].indexOf(cv.statoVendita)<0)); }
 function gxHaEstensione(cv){ return String((cv&&cv.garanziaMesi)||'')==='24' || !!(cv&&cv.garanziaMotore&&cv.garanziaMotore.acquistata) || !!(cv&&cv.garExt&&(cv.garExt.pagataTs||cv.garExt.accettazione)) || !!(cv&&cv.garExt&&cv.garExt.consegna&&cv.garExt.consegna.esito==='si'); }
@@ -32775,7 +32788,7 @@ function gxAnteprima(){
   var out={ manda:[], chiedi:[], esclusi:[], prossimi:[] }, now=Date.now();
   var PRIMA=['in_attesa_pagamento','in_attesa_delibera','in_attesa_immatricolazione','da_consegnare'];
   (cvLoad()||[]).forEach(function(cv){
-    if(!cv || !cv.isContratto || cv.annullato || cv.deleted || (typeof eaCvTest==='function' && eaCvTest(cv))) return;
+    if(!gxEContratto(cv) || cv.annullato || cv.deleted || (typeof eaCvTest==='function' && eaCvTest(cv))) return;
     var g=cv.garExt||{}, em=String((cv.cliente&&cv.cliente.email)||'').trim(), km=gxKm(cv);
     var base={ cv:cv, email:em, km:km, prov:'' };
     /* promemoria tagliando dell'estensione pagata */
@@ -32811,6 +32824,52 @@ function gxAnteprima(){
   out.prossimi.sort(function(a,b){ return a.da-b.da; });
   return out;
 }
+/* 06/12/2026: "perche' non vedo quell'auto?" Per i contratti venduti in un
+   periodo dice, uno per uno, se sono nell'anteprima e se no perche'. */
+var _gxDiagDa='2025-12', _gxDiagA='2026-01';
+function gxDiagnosi(daM, aM){
+  var da=Date.parse(daM+'-01T00:00:00'), q=aM.split('-'), a=new Date(+q[0], +q[1], 1).getTime();
+  var ant=gxAnteprima(), dove={};
+  ant.manda.forEach(function(x){ dove[x.cv.id]='\u2705 in \u00abManderei\u00bb'; });
+  ant.chiedi.forEach(function(x){ dove[x.cv.id]='\u2705 in \u00abTe le chiederei\u00bb'; });
+  ant.prossimi.forEach(function(x){ dove[x.cv.id]='\u2705 in \u00abIn arrivo\u00bb (dal '+gxDd(x.da)+')'; });
+  ant.esclusi.forEach(function(x){ if(!dove[x.cv.id]) dove[x.cv.id]='\u26a0 in \u00abEscluse\u00bb: '+x.motivo; });
+  var out=[];
+  (cvLoad()||[]).forEach(function(cv){
+    if(!gxEContratto(cv)) return;
+    var t=gxConsTs(cv)||gxDataTs(cv); if(!(t>=da && t<a)) return;
+    var g=cv.garExt||{}, m=dove[cv.id];
+    if(!m){
+      if(cv.deleted) m='eliminato';
+      else if(cv.annullato) m='contratto annullato';
+      else if(typeof eaCvTest==='function' && eaCvTest(cv)) m='pratica di prova';
+      else if(String(cv.garanziaMesi||'')==='24') m='ha gi\u00e0 la garanzia 24 mesi sul contratto';
+      else if(cv.garanziaMotore && cv.garanziaMotore.acquistata) m='ha gi\u00e0 la Garanzia Motore';
+      else if(g.accettazione||g.pagataTs) m='estensione gi\u00e0 comprata';
+      else if(g.scadenza && g.scadenza.ts) m='offerta gi\u00e0 inviata il '+gxDd(g.scadenza.ts);
+      else if(g.scadenza && g.scadenza.decisa==='no') m='hai scelto di non mandarla';
+      else if(g.scadenza) m='gi\u00e0 in lavorazione (vedi \u00abDa approvare\u00bb)';
+      else if(!gxConsegnato(cv)) m='non risulta consegnato (stato: '+(cv.statoVendita||'vuoto')+')';
+      else if(!gxConsTs(cv)) m='manca la data di consegna e la data del contratto';
+      else { var fine=gxConsTs(cv)+365*86400000; m=(Date.now()>=fine)?('garanzia 12 mesi gi\u00e0 scaduta il '+gxDd(fine)):('la finestra si apre il '+gxDd(fine-60*86400000)+', oltre i 4 mesi'); }
+      m='\u274c '+m;
+    }
+    out.push({ cv:cv, t:t, m:m, stimata:gxConsStimata(cv) });
+  });
+  out.sort(function(x,y){ return x.t-y.t; });
+  return out;
+}
+function gxDiagHtml(){
+  var E=cvEsc, l=gxDiagnosi(_gxDiagDa, _gxDiagA);
+  var inp='padding:6px 8px;border:1px solid #cbd5e1;border-radius:7px;font-family:inherit;font-size:12.5px;';
+  var h='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12.5px;margin:4px 0 6px;">Auto vendute/consegnate da <input type="month" value="'+_gxDiagDa+'" onchange="_gxDiagDa=this.value;gxDiagAggiorna()" style="'+inp+'"> a <input type="month" value="'+_gxDiagA+'" onchange="_gxDiagA=this.value;gxDiagAggiorna()" style="'+inp+'"> <b>'+l.length+' contratti</b></div>';
+  if(!l.length) h+='<div style="font-size:12.5px;color:#b91c1c;padding:4px 0;">Nessun contratto in questo periodo nel gestionale aperto su questo dispositivo. Se i contratti di quei mesi sono nel vecchio gestionale (Sicom) e non sono stati importati come contratti, l\u2019anteprima non pu\u00f2 vederli: dimmelo e li recuperiamo.</div>';
+  l.forEach(function(x){ var cv=x.cv;
+    h+='<div style="display:flex;gap:10px;padding:6px 0;border-top:1px solid #e2e8f0;font-size:12.5px;"><span style="flex:0 0 84px;color:#64748b;">'+gxDd(x.t)+(x.stimata?'*':'')+'</span><span style="flex:1;min-width:0;"><b>'+E(cvNomeCliente(cv.cliente||{})||'')+'</b> \u00b7 '+E(gxAuto(cv))+(gxTarga(cv)?(' '+E(gxTarga(cv))):'')+(cv.origine?(' <span style="color:#94a3b8;">('+E(cv.origine)+')</span>'):'')+'<br><span>'+E(x.m)+'</span></span></div>'; });
+  if(l.some(function(x){ return x.stimata; })) h+='<div style="font-size:11.5px;color:#94a3b8;margin-top:4px;">* data di consegna stimata dalla data del contratto</div>';
+  return h;
+}
+function gxDiagAggiorna(){ var el=document.getElementById('gx-diag'); if(el) el.innerHTML=gxDiagHtml(); }
 function gxAnteprimaMail(cvId, fase){
   var cv=cvLoad().filter(function(x){ return x.id===cvId; })[0]; if(!cv) return;
   var html, ogg;
@@ -32858,6 +32917,7 @@ function gxAnteprimaHtml(){
       +'<div style="font-size:12px;color:#64748b;margin:4px 0;">Auto consegnate tra circa 10 e 14 mesi fa: la mail partirebbe nel giorno indicato. \u00abVedi la mail\u00bb ti mostra gi\u00e0 quella che riceverebbero.</div>'
       +a.prossimi.map(function(x){ var ko=_km(x); x=Object.assign({},x,{ titolo:'partirebbe il '+gxDd(x.da)+(ko?'':(gxZonaAuto(x.cv)?' \u00b7 da sola':' \u00b7 te la chiedo')), motivo:ko||(x.email?'':'manca l\u2019email') }); return riga(x,'#e2e8f0',!!ko); }).join('')+'</details>';
   }
+  h+='<details style="margin-top:12px;" ontoggle="if(this.open) gxDiagAggiorna()"><summary style="font-weight:800;font-size:13px;cursor:pointer;">\uD83D\uDD0E Non vedi un\u2019auto? Controlla un periodo</summary><div id="gx-diag" style="margin-top:4px;"></div></details>';
   return h+'</div>';
 }
 /* Controllo periodico (gestionale dell'amministratore, orario d'apertura) */
@@ -32869,7 +32929,7 @@ function gxControlla(){
     var now=Date.now(), list=cvLoad();
     var PRIMA=['in_attesa_pagamento','in_attesa_delibera','in_attesa_immatricolazione','da_consegnare'];
     for(var i=0;i<list.length;i++){
-      var cv=list[i]; if(!cv || !cv.isContratto || cv.annullato || cv.deleted || (typeof eaCvTest==='function' && eaCvTest(cv))) continue;
+      var cv=list[i]; if(!gxEContratto(cv) || cv.annullato || cv.deleted || (typeof eaCvTest==='function' && eaCvTest(cv))) continue;
       if(gxHaEstensione(cv)) continue;
       var g=cv.garExt||{};
       /* 1) delibera confermata, prima della consegna */
@@ -32949,6 +33009,24 @@ function gxConsegna(id, esito){
   if(esito==='si' && typeof tcToastNew==='function') tcToastNew('🛡️ Estensione accettata: aggiungila al contratto (garanzia 24 mesi)', true);
 }
 function gxPagata(id){ gxConfermaPag(id); }
+/* 06/12/2026 (Davide): la riga dell'estensione sul contratto e' un "Saldo"
+   (Bonifico di default), non un tipo di pagamento a se'. Si riconosce dal
+   segno garExt sulla riga, o dalla nota. Le righe vecchie con tipo
+   "Estensione garanzia 24 mesi" si convertono da sole. */
+function gxRigaPag(p){ return !!p && (p.garExt===true || /estensione garanzia/i.test(String(p.tipo||'')) || /estensione garanzia/i.test(String(p.note||''))); }
+function gxMigraRighe(){
+  try{
+    var l=cvLoad(), ch=[];
+    l.forEach(function(cv){ (cv&&cv.pagamenti||[]).forEach(function(p){
+      if(p && /estensione garanzia/i.test(String(p.tipo||''))){
+        p.tipo='Saldo'; p.garExt=true;
+        if(!/estensione garanzia/i.test(String(p.note||''))) p.note='Estensione garanzia 24 mesi'+(p.note?(' \u2013 '+p.note):'');
+        if(ch.indexOf(cv)<0) ch.push(cv);
+      } }); });
+    if(ch.length){ ch.forEach(function(cv){ cv.updatedAt=Date.now(); }); cvSave(l); ch.forEach(function(cv){ try{ supaUpsert('preventivi', cv); }catch(e){} }); }
+  }catch(e){ console.warn('gxMigraRighe', e); }
+}
+try{ setTimeout(gxMigraRighe, 8000); setInterval(gxMigraRighe, 120000); }catch(e){}
 /* ===== ESTENSIONE COMPRATA DOPO LA CONSEGNA (06/12/2026, Davide) =====
    Il contratto non prevedeva l'estensione: non si tocca. Si apre un
    INTERVENTO nella scheda del cliente, su quell'auto, con il pagamento da
@@ -32967,7 +33045,7 @@ function gxIvSync(){
     cvLoad().forEach(function(cv){
       var g=cv&&cv.garExt; if(!g || !g.accettazione || g.ivId || g.pagataTs || cv.statoVendita!=='consegnato' || cv.deleted) return;
       /* firmata prima della consegna: e' gia' sul contratto (24 mesi + riga di pagamento), niente intervento */
-      if(String(cv.garanziaMesi||'')==='24' || (cv.pagamenti||[]).some(function(p){ return /estensione garanzia/i.test(String(p&&p.tipo||'')); })) return;
+      if(String(cv.garanziaMesi||'')==='24' || (cv.pagamenti||[]).some(function(p){ return gxRigaPag(p); })) return;
       if(cv.consegnatoTs && g.accettazione.ts && +g.accettazione.ts < +cv.consegnatoTs) return;
       var acc=g.accettazione, prezzo=Number(acc.prezzo)||0, oggi=new Date();
       var key=cv.clienteKey||((typeof clKeyOf==='function')?clKeyOf(cv.cliente||{}):'');
@@ -46333,7 +46411,7 @@ function cvVendConfermaPag(id, ri){
   cvVendNotificaMail(cv,p);
   /* 06/12/2026: estensione di garanzia sul contratto (comprata prima della
      consegna). Pagata con bonifico o POS: mail a Davide, Arianna e cliente. */
-  try{ if(/estensione garanzia/i.test(String(p.tipo||''))){
+  try{ if(gxRigaPag(p)){
     var _gm=/pos/i.test(String(p.metodo||''))?'pos':(/bonifico/i.test(String(p.metodo||''))?'bonifico_istantaneo':String(p.metodo||''));
     setTimeout(function(){ gxPagamentoFatto(cv.id, cvNum(p.importo), _gm, 'contratto'); }, 50);
   } }catch(e){}
