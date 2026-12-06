@@ -504,6 +504,7 @@ html, body{
     <button class="sidebar-group-hdr" onclick="sbGroup(this)"><span class="sidebar-section-label">Magazzino</span><span class="sbg-chev">&#9662;</span></button>
     <div class="sidebar-group-body">
     <button class="sidebar-item" id="si-magazzino" onclick="sidebarNav('magazzino',this)" style="color:rgba(255,255,255,.6);"><span class="si-icon">&#128666;</span><span class="si-label"> Magazzino</span></button>
+    <button class="sidebar-item" id="si-nlt" onclick="mzApriNlt(this)" style="color:rgba(255,255,255,.6);"><span class="si-icon">&#128273;</span><span class="si-label"> Noleggio LT</span></button>
     <button class="sidebar-item" id="si-videoveloce" onclick="vvApri()" style="color:rgba(255,255,255,.6);"><span class="si-icon">&#127916;</span><span class="si-label"> Video veloce</span></button>
     <button class="sidebar-item" id="si-online" onclick="sidebarNav('online',this)" style="color:rgba(255,255,255,.6);display:none;"><span class="si-icon">&#127760;</span><span class="si-label"> Auto online</span></button>
     <button class="sidebar-item" id="si-rcl" onclick="sidebarNav('rcl',this)" style="color:rgba(255,255,255,.6);display:none;"><span class="si-icon">&#128241;</span><span class="si-label"> Richieste clienti</span></button>
@@ -19521,12 +19522,11 @@ document.addEventListener('DOMContentLoaded',function(){
             +(c.ora?(' alle '+ccEsc(c.ora)):'')+'</p>'
             +(c.nota?('<p><i>'+ccEsc(c.nota)+'</i></p>'):'')
             +'<p style="color:#64748b;font-size:13px;">Sollecito '+n+' di '+CC_SOLL_MAX+'. Segnala come fatta nel gestionale per non riceverne altri.</p>';
-          eaInviaMessaggio({
-            to: ccMailAziendale(c.dipEmail),   /* casella aziendale, come l'assegnazione */
-            subject: '\u23f0 Sollecito '+n+'/'+CC_SOLL_MAX+': '+(c.titolo||'mansione da fare'),
-            html: (typeof eaMailWrap==='function'?eaMailWrap(_sH):_sH)
-          }).then(function(r){ if(r && r.error) console.log('sollecito mail:', r.error); },
-                  function(e){ console.log('sollecito mail:', e && e.message); });
+          /* 06/12/2026: con due dispositivi dell'amministratore aperti il
+             sollecito partiva due volte: si prenota prima sul cloud */
+          (function(_to,_sub,_h){ var _go=function(){ eaInviaMessaggio({ to:_to, subject:_sub, html:_h }).then(function(r){ if(r && r.error) console.log('sollecito mail:', r.error); }, function(e){ console.log('sollecito mail:', e && e.message); }); };
+            if(typeof eaPrenotaInvio==='function') eaPrenotaInvio('soll:'+c.id+':'+n, function(ok){ if(ok) _go(); }); else _go();
+          })(ccMailAziendale(c.dipEmail), '\u23f0 Sollecito '+n+'/'+CC_SOLL_MAX+': '+(c.titolo||'mansione da fare'), (typeof eaMailWrap==='function'?eaMailWrap(_sH):_sH));
         }
       }catch(e){}
       /* Il sollecito va a chi ha la mansione, non a tutti. */
@@ -19544,12 +19544,9 @@ document.addEventListener('DOMContentLoaded',function(){
               +(c.ora?(' alle '+ccEsc(c.ora)):'')+'</p>'
               +(c.nota?('<p><i>'+ccEsc(c.nota)+'</i></p>'):'')
               +'<p style="color:#991b1b;font-weight:700;">I solleciti automatici si fermano qui.</p>';
-            eaInviaMessaggio({
-              to: 'europaautobusiness@gmail.com',
-              subject: '\u26a0\ufe0f Mansione non eseguita dopo '+n+' solleciti \u2014 '+(c.dipNome||''),
-              html: (typeof eaMailWrap==='function'?eaMailWrap(_eH):_eH)
-            }).then(function(r){ if(r && r.error) console.log('escalation mail:', r.error); },
-                    function(e){ console.log('escalation mail:', e && e.message); });
+            (function(_sub,_h){ var _go=function(){ eaInviaMessaggio({ to:'europaautobusiness@gmail.com', subject:_sub, html:_h }).then(function(r){ if(r && r.error) console.log('escalation mail:', r.error); }, function(e){ console.log('escalation mail:', e && e.message); }); };
+              if(typeof eaPrenotaInvio==='function') eaPrenotaInvio('esc:'+c.id, function(ok){ if(ok) _go(); }); else _go();
+            })('\u26a0\ufe0f Mansione non eseguita dopo '+n+' solleciti \u2014 '+(c.dipNome||''), (typeof eaMailWrap==='function'?eaMailWrap(_eH):_eH));
           }
         }catch(e){}
         try{ if(typeof notifPush==='function') notifPush('\u26a0\ufe0f '+(c.dipNome||'Assegnatario')+' non ha eseguito \u00ab'+(c.titolo||'task')+'\u00bb dopo '+n+' solleciti. Serve un tuo intervento.', '\u26a0\ufe0f', {tipo:'task_esc', refId:c.id, ruoli:['admin']}); }catch(e){}
@@ -24090,6 +24087,7 @@ function onRender(){
     + chip('pronte','Pronte da pubblicare', nPronte-nOnline>0?(nPronte-nOnline):0, '#b45309')
     + chip('manca','Manca qualcosa', mzLoad().filter(function(a){ return onVendibile(a) && (!onFoto1(a)||!(onNum(a.prezzoVen)>0)); }).length, '#64748b')
     + chip('vendute','Vendute (tolte dal sito)', mzLoad().filter(function(a){ return a && a.sitoTolta && !a.deleted; }).length, '#7c3aed')
+    + chip('nlt','\uD83D\uDD11 Noleggio LT sul sito', (_sitoNlt&&_sitoNlt.offerte)?_sitoNlt.offerte.filter(function(o){ return o && o.attiva!==false; }).length:'\u2026', '#2060b8')
     +'<div style="flex:1;min-width:220px;display:flex;align-items:center;gap:6px;">'
     +'<input id="on-cerca" type="search" value="'+String(window._onCerca||'').replace(/"/g,'&quot;')+'" placeholder="\uD83D\uDD0D Cerca qui: marca, modello, targa, n\u00b0\u2026" oninput="onCercaCambia(this.value)" '
     +'style="flex:1;padding:8px 12px;border:1px solid #cbd5e1;border-radius:20px;font-family:inherit;font-size:13px;outline:none;">'
@@ -24098,6 +24096,10 @@ function onRender(){
     +'</div>'
     +(q?'<div style="font-size:12.5px;color:#64748b;margin:-6px 0 10px;">'+list.length+' auto per \u201c'+String(window._onCerca).replace(/</g,'&lt;')+'\u201d</div>':'');
 
+  /* 06/12/2026: le offerte di noleggio a lungo termine del sito si gestiscono
+     qui (prima stavano in Parametri > Sito internet) */
+  if(filtro==='nlt'){ if(!_sitoNlt) setTimeout(function(){ sitoNltLoad(function(){ if(window._onFiltro==='nlt') onRender(); }); },0); w.innerHTML=h+sitoNltHtml(); return; }
+  if(!_sitoNlt) setTimeout(function(){ sitoNltLoad(function(){}); }, 0);
   h+=onDaDecidereHTML();
   h+=onSulSitoHTML();
   if(filtro==='vendute'){ w.innerHTML=h+onVenduteHTML(); return; }
@@ -24356,6 +24358,14 @@ function mzCapitaleMostra(el){
 }
 
 function mzFiltro(s){ _mzFiltro=s; window._mzLim=60; mzRenderFiltri(); mzRender(); }
+/* 06/12/2026: il Noleggio LT ha la sua voce nel menu, sotto Magazzino: apre
+   il magazzino gia' filtrato sulle vetture a noleggio (anche le rese). Se il
+   magazzino e' nascosto per l'utente, la voce si nasconde con lui. */
+function mzApriNlt(btn){
+  try{ sidebarNav('magazzino', document.getElementById('si-magazzino')); }catch(e){}
+  setTimeout(function(){ try{ mzFiltro('nlt'); }catch(e){} try{ sidebarSetActive(btn||document.getElementById('si-nlt')); }catch(e){} try{ var t=document.getElementById('contentTitle'); if(t) t.textContent='Noleggio LT'; }catch(e){} }, 60);
+}
+setInterval(function(){ try{ var m=document.getElementById('si-magazzino'), n=document.getElementById('si-nlt'); if(m&&n){ var v=(m.style.display==='none'); if(v!==(n.style.display==='none')) n.style.display=v?'none':''; } }catch(e){} }, 2000);
 
 /* SheetJS solo quando serve davvero (l'export rimanenze). Non tira dentro
    HyperFormula come simLoadLibs: qui servono solo le celle. */
@@ -25470,6 +25480,42 @@ try{
     if(t.id==='mz_marca' || t.id==='mz_modello' || t.id==='mz_allestimento') mzSuggPrepara(t);
   });
 }catch(e){}
+var EA_LST_URL='https://jasrectyddshjizpxiia.supabase.co/functions/v1/prezzo-listino';
+function mzListinoAi(){
+  var g=function(k){ var el=document.getElementById('mz_'+k); return el?String(el.value||'').trim():''; };
+  var es=document.getElementById('mz-lst-esito'), btn=document.getElementById('mz-lst-btn');
+  if(!g('marca')||!g('modello')){ alert('Compila almeno marca e modello (meglio anche allestimento, immatricolazione ed equipaggiamento).'); return; }
+  var anno=g('anno')||(g('dataImm').match(/(19|20)\d{2}/)||[''])[0];
+  if(btn){ btn.disabled=true; btn.textContent='⏳ Cerco il listino…'; }
+  if(es){ es.innerHTML='<div style="font-size:12px;color:#64748b;">Cerco il listino ufficiale di quella versione e gli optional dell’equipaggiamento: può servire fino a un minuto…</div>'; }
+  var fine=function(){ if(btn){ btn.disabled=false; btn.textContent='✨ Trova il listino con AI'; } };
+  var ctrl=('AbortController' in window)?new AbortController():null, tm=setTimeout(function(){ try{ ctrl&&ctrl.abort(); }catch(e){} }, 125000);
+  fetch(EA_LST_URL,{ method:'POST', signal:ctrl?ctrl.signal:undefined, headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+EA_MSG_KEY, 'apikey':EA_MSG_KEY },
+    body:JSON.stringify({ marca:g('marca'), modello:g('modello'), allestimento:g('allestimento'), anno:anno, alimentazione:g('alimentazione'), cambio:g('cambio'), cilindrata:g('cilindrata'), potenza:g('potenza'), dotazioni:g('dotazioni') }) })
+  .then(function(r){ return r.json().catch(function(){ return { ok:false, error:'HTTP '+r.status }; }); })
+  .then(function(j){
+    clearTimeout(tm); fine(); if(!es) return;
+    if(!j || !j.ok){ es.innerHTML='<div style="font-size:12px;color:#dc2626;">Listino non trovato'+((j&&j.error)?(': '+mzEscA(j.error)):'')+'.</div>'; return; }
+    var col={alta:'#16a34a',media:'#b45309',bassa:'#dc2626'}[j.certezza]||'#64748b';
+    var opt=(j.optional||[]).map(function(o){ return '<div style="display:flex;justify-content:space-between;gap:8px;"><span>+ '+mzEscA(o.nome)+'</span><span>'+fcEu(o.prezzo)+' €</span></div>'; }).join('');
+    es.innerHTML='<div style="border:1px solid #ddd6fe;background:#faf5ff;border-radius:9px;padding:10px;font-size:12.5px;color:#0f172a;">'
+      +'<div style="font-weight:800;margin-bottom:4px;">'+mzEscA(j.versione||'')+'</div>'
+      +'<div style="display:flex;justify-content:space-between;gap:8px;"><span>Listino base</span><span>'+fcEu(j.base)+' €</span></div>'+opt
+      +'<div style="display:flex;justify-content:space-between;gap:8px;border-top:1px solid #ddd6fe;margin-top:4px;padding-top:4px;font-weight:800;"><span>Totale</span><span>'+fcEu(j.totale)+' €</span></div>'
+      +'<div style="margin-top:6px;color:'+col+';font-weight:700;">Affidabilità: '+mzEscA(j.certezza)+(j.nota?(' · <span style="font-weight:400;color:#475569;">'+mzEscA(j.nota)+'</span>'):'')+'</div>'
+      +((j.fonti&&j.fonti.length)?('<div style="margin-top:4px;color:#64748b;">Fonti: '+j.fonti.map(function(u){ return '<a href="'+mzEscA(u)+'" target="_blank" rel="noopener" style="color:#6d28d9;">'+mzEscA(u.replace(/^https?:\/\/(www\.)?/,'').split('/')[0])+'</a>'; }).join(' · ')+'</div>'):'')
+      +'<div style="margin-top:4px;color:#64748b;">Controllalo prima di usarlo: sul sito compare barrato come “prezzo da nuova”.</div>'
+      +'<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;"><button type="button" onclick="mzListinoUsa('+Math.round(j.totale)+')" style="padding:7px 12px;border-radius:7px;border:none;background:#6d28d9;color:#fff;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;">Usa '+fcEu(j.totale)+' €</button>'
+      +(j.optional&&j.optional.length?('<button type="button" onclick="mzListinoUsa('+Math.round(j.base)+')" style="padding:7px 12px;border-radius:7px;border:1px solid #c4b5fd;background:#fff;color:#6d28d9;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;">Solo base '+fcEu(j.base)+' €</button>'):'')
+      +'</div></div>';
+  }, function(){ clearTimeout(tm); fine(); if(es) es.innerHTML='<div style="font-size:12px;color:#dc2626;">Ricerca non riuscita (rete o tempo scaduto): riprova.</div>'; });
+}
+function mzListinoUsa(v){
+  var el=document.getElementById('mz_listino'); if(!el) return;
+  el.value=String(v); el.style.background='#f5f3ff';
+  try{ el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true})); }catch(e){}
+  if(typeof tcToastNew==='function') tcToastNew('Listino '+fcEu(v)+' € inserito: controllalo e premi Salva', true);
+}
 var MZ_ETICHETTE_SITO=['Pronta consegna','Unico proprietario','Tagliandi certificati','Tagliandata','Garanzia 24 mesi','Pari al nuovo','Full optional','Nuovo arrivo','Prezzo ribassato','Super offerta','Ultimo esemplare','Ideale neopatentati','IVA esposta','Ibrida','Elettrica','Plug-in','Gomme nuove','Cambio automatico','Pochi km','Prezzo con finanziamento','Permuta valutata al top','Promo del mese'];
 function mzEtichetteSito(a){
   var out=[], vista={};
@@ -26994,6 +27040,9 @@ function mzForm(id){
       +'</div>';
   }
   h+=f('Prezzo di listino € (compare nel preventivo)','listino','','number');
+  /* 06/12/2026: listino da nuova trovato dall'AI da versione, anno ed equipaggiamento */
+  h+='<button type="button" id="mz-lst-btn" onclick="mzListinoAi()" style="margin-top:6px;padding:8px 12px;border-radius:8px;border:1px solid #c4b5fd;background:#f5f3ff;color:#6d28d9;font-family:inherit;font-weight:800;font-size:12.5px;cursor:pointer;">\u2728 Trova il listino con AI</button>';
+  h+='<div id="mz-lst-esito" style="margin-top:6px;"></div>'; window._mzLst=null;
   h+=sel('Stato','stato',MZ_STATI.map(function(s){return [s[0],s[1]];}));
   h+='<label style="display:block;font-size:10px;font-weight:700;color:#64748b;margin:8px 0 3px;text-transform:uppercase;">Etichetta sito (facoltativa)</label>';
   /* 06/12/2026: elenco a tendina di etichette pronte (si puo' sempre scrivere
@@ -27493,7 +27542,7 @@ function mzOptSync(){
 }
 var _mzOptT=null;
 function mzOptSyncPresto(){ clearTimeout(_mzOptT); _mzOptT=setTimeout(function(){ if(document.getElementById('mz-opt')) mzOptSync(); }, 300); }
-function mzOptConta(){ var n=document.querySelectorAll('#mz-opt input[type=checkbox]:checked').length, el=document.getElementById('mz-opt-n'); if(el) el.textContent=n; }
+function mzOptConta(){ var n=document.querySelectorAll('#mz-opt input[type=checkbox]:checked').length, el=document.getElementById('mz-opt-n'); if(el) el.textContent=n; if(window._mzLst) try{ mzLstRender(); }catch(e){} }
 function mzOptFiltra(q){
   q=mzOptNorm(q);
   document.querySelectorAll('#mz-opt .mz-opt-i').forEach(function(l){ l.style.display=(!q || l.getAttribute('data-n').indexOf(q)>=0)?'flex':'none'; });
@@ -27512,7 +27561,91 @@ function mzDescrHtml(a){
 }
 /* "Compila tutto con AI": scheda tecnica (solo campi vuoti) ed
    equipaggiamento (solo se vuoto), uno dopo l'altro. Poi si salva da soli. */
+/* 06/12/2026 (Davide): una sola chiamata (compila-auto) per scheda tecnica,
+   equipaggiamento E listino, cosi' le ricerche web si pagano una volta.
+   Il listino porta anche i prezzi degli optional della versione: il totale
+   si ricalcola da solo mentre spunti l'equipaggiamento, senza altre spese.
+   Se compila-auto non e' pubblicata si torna alle due chiamate di prima. */
+var EA_COMPILA_URL='https://jasrectyddshjizpxiia.supabase.co/functions/v1/compila-auto';
+function mzLstRender(){
+  var es=document.getElementById('mz-lst-esito'), L=window._mzLst; if(!es || !L) return;
+  var righe=mzOptRighe(), tot=L.base, scelti=0;
+  var opt=(L.optional||[]).map(function(o,i){
+    var c=righe.some(mzOptC(o.nome)); if(c){ tot+=o.prezzo; scelti++; }
+    return '<label style="display:flex;justify-content:space-between;gap:8px;cursor:pointer;padding:1px 0;'+(c?'':'color:#94a3b8;')+'"><span><input type="checkbox" '+(c?'checked':'')+' onchange="mzLstOpt('+i+',this.checked)" style="margin:0 5px 0 0;vertical-align:-2px;">'+mzEscA(o.nome)+'</span><span>'+fcEu(o.prezzo)+' \u20ac</span></label>';
+  }).join('');
+  var col={alta:'#16a34a',media:'#b45309',bassa:'#dc2626'}[L.certezza]||'#64748b';
+  es.innerHTML='<div style="border:1px solid #ddd6fe;background:#faf5ff;border-radius:9px;padding:10px;font-size:12.5px;color:#0f172a;">'
+    +'<div style="font-weight:800;margin-bottom:4px;">'+mzEscA(L.versione||'')+'</div>'
+    +'<div style="display:flex;justify-content:space-between;gap:8px;"><span>Listino base</span><span>'+fcEu(L.base)+' \u20ac</span></div>'
+    +(opt?('<div style="margin:5px 0 2px;font-size:11.5px;color:#64748b;">Optional di questa versione: spunta quelli presenti sull\u2019auto (si spuntano anche nell\u2019equipaggiamento)</div>'+opt):'')
+    +'<div style="display:flex;justify-content:space-between;gap:8px;border-top:1px solid #ddd6fe;margin-top:4px;padding-top:4px;font-weight:800;"><span>Totale'+(scelti?(' con '+scelti+' optional'):'')+'</span><span>'+fcEu(tot)+' \u20ac</span></div>'
+    +'<div style="margin-top:6px;color:'+col+';font-weight:700;">Affidabilit\u00e0: '+mzEscA(L.certezza)+(L.nota?(' \u00b7 <span style="font-weight:400;color:#475569;">'+mzEscA(L.nota)+'</span>'):'')+'</div>'
+    +'<div style="margin-top:4px;color:#64748b;">Trovato insieme a \u00abCompila tutto con AI\u00bb, senza una ricerca in pi\u00f9. Controllalo: sul sito compare barrato come \u201cprezzo da nuova\u201d.</div>'
+    +'<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;"><button type="button" onclick="mzListinoUsa('+Math.round(tot)+')" style="padding:7px 12px;border-radius:7px;border:none;background:#6d28d9;color:#fff;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;">Usa '+fcEu(tot)+' \u20ac</button>'
+    +(scelti?('<button type="button" onclick="mzListinoUsa('+Math.round(L.base)+')" style="padding:7px 12px;border-radius:7px;border:1px solid #c4b5fd;background:#fff;color:#6d28d9;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;">Solo base '+fcEu(L.base)+' \u20ac</button>'):'')
+    +'</div></div>';
+}
+function mzLstOpt(i,on){
+  var o=window._mzLst&&window._mzLst.optional[i]; if(!o) return;
+  var r=mzOptRighe(), c=mzOptC(o.nome);
+  if(on){ if(!r.some(c)){ while(r.length && !r[r.length-1].trim()) r.pop(); r.push(o.nome); } } else r=r.filter(function(x){ return !c(x); });
+  mzOptScrivi(r); try{ mzOptSync(); }catch(e){ mzLstRender(); }
+}
+function mzAiUnica(){
+  var g=function(k){ var el=document.getElementById('mz_'+k); return el?String(el.value||'').trim():''; };
+  if(!g('marca')||!g('modello')) return Promise.resolve(null);
+  var ta=document.getElementById('mz_dotazioni'), testo=ta?ta.value.trim():'';
+  var anno=g('anno')||(g('dataImm').match(/(19|20)\d{2}/)||[''])[0];
+  var tutte=mzOptTutte();
+  var ctrl=('AbortController' in window)?new AbortController():null, tm=setTimeout(function(){ try{ ctrl&&ctrl.abort(); }catch(e){} }, 140000);
+  return fetch(EA_COMPILA_URL,{ method:'POST', signal:ctrl?ctrl.signal:undefined, headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+EA_MSG_KEY, 'apikey':EA_MSG_KEY },
+    body:JSON.stringify({ marca:g('marca'), modello:g('modello'), allestimento:g('allestimento'), anno:anno, alimentazione:g('alimentazione'), cambio:g('cambio'), cilindrata:g('cilindrata'), potenza:g('potenza'), opzioni:tutte, testo:testo }) })
+  .then(function(r){ clearTimeout(tm); if(r.status===404) return null; return r.json().catch(function(){ return null; }); }, function(){ clearTimeout(tm); return null; })
+  .then(function(j){
+    if(!j) return null;                       /* non pubblicata: si usa la strada vecchia */
+    if(!j.ok) return { errore:String(j.error||'risposta vuota') };
+    /* scheda tecnica: solo i campi vuoti */
+    var messi=0;
+    MZ_TEC_CAMPI.forEach(function(c){ if(c[3]==='man') return; var el=document.getElementById('mz_tec_'+c[0]); var v=String((j.tec||{})[c[0]]||'').trim(); if(!el || !v || el.value.trim()) return; el.value=v; el.style.background='#f5f3ff'; messi++; });
+    try{ var es=document.getElementById('mz-tec-esito'); if(es){ es.style.color='#166534'; es.innerHTML='\u2705 '+messi+' campi compilati'+(j.versione?(' per <b>'+mzEscA(j.versione)+'</b>'):'')+'. I campi in viola sono quelli nuovi.'; } }catch(e){}
+    /* equipaggiamento */
+    var std=(j.standard||[]).slice().sort(function(x,y){ return tutte.indexOf(x)-tutte.indexOf(y); });
+    var righe=std.concat(j.cerchi?['Cerchi in lega da '+j.cerchi+'"']:[]).concat(j.extra||[]);
+    var dot=false;
+    if(righe.length && ta){ ta.value=righe.join('\n'); ta.scrollTop=0; ta.style.background='#f5f3ff'; dot=true; }
+    /* listino */
+    var L=j.listino||{};
+    window._mzLst=(L.base>0)?{ base:L.base, optional:L.optional||[], certezza:L.certezza, nota:L.nota, versione:j.versione }:null;
+    try{ mzOptSync(); }catch(e){}
+    if(window._mzLst) mzLstRender();
+    return { tec:messi>0||Object.keys(j.tec||{}).length>0, dot:dot, lst:!!window._mzLst, nota:L.nota||'' };
+  });
+}
 function mzAiTutto(){
+  var btn=document.getElementById('mz-ai-tutto'), st=document.getElementById('mz-ai-tutto-st');
+  if(btn){ btn.disabled=true; btn.textContent='\u23f3 Lavoro\u2026'; }
+  if(st) st.innerHTML='Cerco specifiche, equipaggiamento e listino della versione, tutto in una ricerca (fino a due minuti)\u2026';
+  var _t1=Date.now();
+  mzAiUnica().then(function(r){
+    if(r && !r.errore){
+      if(btn){ btn.disabled=false; btn.textContent='\u2728 Compila tutto con AI'; }
+      if(st) st.innerHTML=(r.tec?'\u2705 Specifiche compilate':'\u26a0 Specifiche non trovate')
+        +' \u00b7 '+(r.dot?'\u2705 equipaggiamento compilato e voci AutoScout spuntate':'\u26a0 equipaggiamento non generato')
+        +' \u00b7 '+(r.lst?'\u2705 listino trovato (lo vedi sotto il prezzo di listino)':'\u26a0 listino non trovato'+(r.nota?(' ('+mzEscA(r.nota)+')'):''))
+        +'. <b>Controlla i campi in viola</b>, aggiungi gli optional presenti sull\u2019auto e premi Salva.'
+        +'<div style="margin-top:3px;font-size:11.5px;color:#64748b;">Una sola ricerca \u00b7 '+Math.round((Date.now()-_t1)/1000)+' s</div>';
+      return;
+    }
+    if(r && r.errore){
+      if(btn){ btn.disabled=false; btn.textContent='\u2728 Compila tutto con AI'; }
+      if(st) st.innerHTML='\u26a0 Ricerca non riuscita: <span style="color:#b91c1c;">'+mzEscA(r.errore)+'</span>. Riprova tra poco.';
+      return;
+    }
+    mzAiTuttoVecchio();   /* compila-auto non ancora pubblicata */
+  });
+}
+function mzAiTuttoVecchio(){
   var btn=document.getElementById('mz-ai-tutto'), st=document.getElementById('mz-ai-tutto-st');
   if(btn){ btn.disabled=true; btn.textContent='\u23f3 Lavoro\u2026'; }
   if(st) st.innerHTML='Cerco le specifiche della versione online (fino a un minuto)\u2026';
@@ -29267,7 +29400,14 @@ function clRenderDettaglio(){
           +(x.veicolo?(' \u00b7 '+clEsc(x.veicolo)):'')
           +(_num?(' \u00b7 proforma '+clEsc(_num)):'')
           +(x.daCalendario?' \u00b7 dal calendario':'')
-          +'</div></div>'
+          +'</div>'
+          +((x.promTagliando&&x.promTagliando.data&&!x.promTagliando.annullato)?('<div style="margin-top:4px;font-size:11.5px;font-weight:700;color:'+(x.promTagliando.inviatoTs?(x.promTagliando.esito==='inviata'?'#166534':'#b45309'):'#1a4fa0')+';">\uD83D\uDD27 '+(x.promTagliando.inviatoTs?(x.promTagliando.esito==='inviata'?('promemoria tagliando inviato il '+new Date(x.promTagliando.inviatoTs).toLocaleDateString('it-IT')):clEsc(x.promTagliando.esito||'')):('promemoria tagliando per mail il '+x.promTagliando.data.split('-').reverse().join('/')))+'</div>'):'')
+          +(x.pagamentoGx?(x.pagamentoGx.confermato
+              ? ('<div style="margin-top:4px;font-size:11.5px;font-weight:800;color:#166534;">\u2705 Pagato ('+clEsc(gxModoEt(x.pagamentoGx.modo))+') \u00b7 estensione attiva</div>')
+              : ('<div style="margin-top:4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><span style="font-size:11.5px;font-weight:800;color:#9a3412;background:#fff7ed;border:1px solid #fed7aa;padding:3px 8px;border-radius:7px;">\u23f3 Pagamento da confermare \u00b7 '+fcEu(x.pagamentoGx.importo)+' \u20ac</span>'
+                 +((typeof cvPuoConfermarePagamenti==='function' && cvPuoConfermarePagamenti() && x.garExtCv)?('<button onclick="event.stopPropagation();gxConfermaPag(\''+clEsc(x.garExtCv)+'\')" style="padding:5px 10px;border-radius:7px;border:none;background:#16a34a;color:#fff;font-family:inherit;font-size:11.5px;font-weight:800;cursor:pointer;">Conferma pagamento</button>'):'')
+                 +'</div>')):'')
+          +'</div>'
           +'<div style="display:flex;gap:6px;align-items:center;flex:0 0 auto;">'
           +(_tot?('<span style="font-size:13px;font-weight:800;color:#0f172a;">'+clEsc(_tot)+'</span>'):'')
           /* Il pulsante dice cosa fa: un'icona muta costringerebbe a provare
@@ -32279,6 +32419,31 @@ function cvCheckPromemoriaWa(){
     if(changed.length){ cvSave(list); if(typeof supaUpsert==='function') changed.forEach(function(p){ supaUpsert('preventivi', p); }); }
   }catch(e){}
 }
+/* ===== UN INVIO AUTOMATICO PARTE UNA VOLTA SOLA (06/12/2026) =====
+   Gli invii automatici girano dal gestionale aperto dall'amministratore.
+   Con il gestionale aperto su due dispositivi (PC e telefono) o in due
+   schede, ognuno vedeva "da mandare" nello stesso minuto e la mail partiva
+   due volte. Prima di spedire si PRENOTA l'invio sul cloud con una riga
+   nella tabella config (id "invio:<chiave>"): l'inserimento riesce a uno
+   solo, gli altri trovano la riga gia' presente e non spediscono.
+   Se il cloud non risponde si spedisce comunque (meglio una mail in piu'
+   che nessuna); se la spedizione fallisce la prenotazione si libera. */
+function eaPrenotaInvio(chiave, cb){
+  var fatto=false, fine=function(ok){ if(fatto) return; fatto=true; try{ cb(ok); }catch(e){ console.warn('eaPrenotaInvio', e); } };
+  try{
+    var sb=(typeof sbClient==='function')?sbClient():null;
+    if(!sb){ fine(true); return; }
+    var t=setTimeout(function(){ fine(true); }, 15000);
+    sb.from('config').insert({ id:'invio:'+chiave, data:{ chiave:chiave, ts:Date.now(), da:((typeof _currentUserEmail!=='undefined'&&_currentUserEmail)||'') } }).then(function(r){
+      clearTimeout(t);
+      if(!r || !r.error){ fine(true); return; }
+      var c=String(r.error.code||''), m=String(r.error.message||'');
+      if(c==='23505' || /duplicate|already exists|unique/i.test(m)){ fine(false); return; }
+      fine(true);
+    }, function(){ clearTimeout(t); fine(true); });
+  }catch(e){ fine(true); }
+}
+function eaLiberaInvio(chiave){ try{ var sb=sbClient(); if(sb) sb.from('config').delete().eq('id','invio:'+chiave).then(function(){}, function(){}); }catch(e){} }
 /* ===== PROMEMORIA TAGLIANDO GARANZIA MOTORE (11 MESI DAL RITIRO) =====
    Il cliente che ha comprato la Garanzia Motore deve fare il tagliando da
    noi entro 12 mesi. A 11 mesi dalla consegna parte un WhatsApp dal
@@ -32307,6 +32472,9 @@ function cvCheckGaranziaTagliando(){
       if(g.promemoriaTs) return;
       var d=new Date(cv.consegnatoTs); d.setMonth(d.getMonth()+GAR_PROM_MESI);
       if(d.getTime()>now) return;
+      /* 06/12/2026: se nel primo anno c'e' gia' un promemoria messo a mano, non si manda anche questo */
+      try{ var _man=gxTagManuale(cv, gxIso(new Date(cv.consegnatoTs)), gxIso(gxAddMesi(+cv.consegnatoTs,12)));
+        if(_man){ g.promemoriaTs=now; g.promemoriaVia='saltato'; cvGarLog(cv,{ ts:now, tipo:'garanzia_tagliando', via:'automatico', esito:'saltato: gi\u00e0 impostato a mano per il '+_man.data.split('-').reverse().join('/') }); changed.push(cv); return; } }catch(e){}
       if(g.promemoriaTentativoTs && (now-g.promemoriaTentativoTs)<24*3600000) return;   /* un tentativo al giorno */
       g.promemoriaTentativoTs=now; changed.push(cv);
       var tel=(cv.cliente&&cv.cliente.telefono)||'';
@@ -32322,6 +32490,7 @@ function cvCheckGaranziaTagliando(){
       var dati={ to:waNumero(tel), template:GAR_WA_MOD.nome, lingua:GAR_WA_MOD.lingua,
         variabili:[ (typeof eaNomeBello==='function'?eaNomeBello((cv.cliente||{}).nome||''):'')||'cliente', ((cv.autoSnapshot&&cv.autoSnapshot.modello)||cv.autoDesc||'auto'), scad.toLocaleDateString('it-IT') ],
         vero:(typeof waNumVero==='function')?waNumVero():true };
+      eaPrenotaInvio('gmwa:'+cv.id, function(ok){ if(!ok){ g.promemoriaTs=Date.now(); g.promemoriaVia='altro dispositivo'; cvSave(list); return; }
       waApiInvia(dati).then(function(r){
         if(r && (r.ok===true || r.messages)){
           g.promemoriaTs=Date.now(); g.promemoriaVia='whatsapp';
@@ -32330,6 +32499,7 @@ function cvCheckGaranziaTagliando(){
           try{ if(typeof notifPush==='function') notifPush('Promemoria tagliando Garanzia Motore inviato su WhatsApp a '+nome, '\u2705', {tipo:'auto', refId:cv.id, ruoli:['admin','staff','manager']}); }catch(e){}
         } else aMano((r&&(r.errore||r.error))?String(r.errore||r.error).slice(0,80):'rifiutato da Meta');
       }, function(e){ aMano(String((e&&e.message)||e).slice(0,80)); });
+      });
     });
     if(changed.length){ cvSave(list); }
   }catch(e){ console.warn('cvCheckGaranziaTagliando', e); }
@@ -32402,6 +32572,31 @@ function gxIdonea(cv, fase){
   if(fase!=='scadenza' && (+(cv.contrattoTs||0))<GX_DAL) return false;
   var k=gxKm(cv); return k!=null && k<GX_KM_MAX;
 }
+/* 06/12/2026 (Davide): prima della scadenza la mail parte DA SOLA per i
+   clienti delle province di Milano, Monza e Brianza, Varese, Como, Lecco e
+   Bergamo (tutti i comuni, non solo i capoluoghi). Provincia dalla scheda
+   cliente o, se manca, dal CAP. Gli altri: te lo chiede la finestra. */
+var GX_PROV_AUTO=['MI','MB','VA','CO','LC','BG'];
+function gxProvincia(cv){
+  var cl=(cv&&cv.cliente)||{}, p='';
+  try{ p=(typeof crmProvCliente==='function')?crmProvCliente(cl):String(cl.prov||''); }catch(e){ p=String(cl.prov||''); }
+  p=String(p||'').trim().toUpperCase();
+  var nomi={'MILANO':'MI','MONZA':'MB','MONZA E BRIANZA':'MB','MONZA-BRIANZA':'MB','VARESE':'VA','COMO':'CO','LECCO':'LC','BERGAMO':'BG'};
+  if(nomi[p]) p=nomi[p];
+  if(/^[A-Z]{2}$/.test(p)) return p;
+  var cap=String(cl.cap||'').replace(/\D/g,'');
+  if(cap.length===5){ var n=+cap;
+    if((n>=20010&&n<=20099)||(n>=20121&&n<=20162)) return 'MI';
+    if(n>=20811&&n<=20900) return 'MB';
+    if(n>=21010&&n<=21100) return 'VA';
+    if(n>=22010&&n<=22100) return 'CO';
+    if(n>=23801&&n<=23900) return 'LC';
+    if(n>=24010&&n<=24129) return 'BG';
+    return 'ALTRO';
+  }
+  return '';
+}
+function gxZonaAuto(cv){ return GX_PROV_AUTO.indexOf(gxProvincia(cv))>=0; }
 function gxHaEstensione(cv){ return String((cv&&cv.garanziaMesi)||'')==='24' || !!(cv&&cv.garanziaMotore&&cv.garanziaMotore.acquistata) || !!(cv&&cv.garExt&&(cv.garExt.pagataTs||cv.garExt.accettazione)) || !!(cv&&cv.garExt&&cv.garExt.consegna&&cv.garExt.consegna.esito==='si'); }
 function gxDd(t){ try{ return new Date(t).toLocaleDateString('it-IT'); }catch(e){ return ''; } }
 function gxAuto(cv){ var a=cv.autoSnapshot||{}; return String(((a.marca||'')+' '+(a.modello||'')).trim()||cv.autoDesc||'auto'); }
@@ -32413,6 +32608,7 @@ function gxMailHtml(cv, fase, pr, scad, tok){
   var E=docEsc;
   var intro = fase==='scadenza'
     ? '<p>tra circa due mesi finiscono i 12 mesi di garanzia della tua <b>'+E(auto)+'</b>'+(targa?(' ('+E(targa)+')'):'')+'. Puoi ancora prolungarla di altri 12 mesi.</p>'
+      +'<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:12px 14px;color:#92400e;font-size:14px;line-height:1.5;margin:0 0 6px;">\uD83D\uDD27 <b>Ricorda il tagliando da noi:</b> per mantenere la garanzia la manutenzione va fatta nella nostra officina. <b>Prenotalo prima del '+E(gxDd(+cv.consegnatoTs+365*86400000))+'</b>, chiamando o scrivendo su WhatsApp allo 02 9181820.</div>'
     : '<p>la tua <b>'+E(auto)+'</b> è quasi pronta! Prima della consegna puoi aggiungere <b>altri 12 mesi di garanzia</b>, per un totale di 24 mesi di tranquillità.</p>';
   var li=function(t){ return '<li style="margin:5px 0;">'+t+'</li>'; };
   var h='<p>Ciao '+E(nome)+',</p>'+intro
@@ -32450,9 +32646,12 @@ function gxInvia(cv, fase, cb){
   var pr=gxPrezzi(fase); if(!(pr.listino>0)){ cb&&cb('manca il costo della garanzia 24 mesi in Parametri'); return; }
   var scad=Date.now()+pr.giorni*86400000;
   var tok=''; try{ var _a=new Uint8Array(12); crypto.getRandomValues(_a); tok=Array.prototype.map.call(_a,function(x){ return ('0'+x.toString(16)).slice(-2); }).join(''); }catch(e){ tok=String(Math.random()).slice(2)+String(Date.now()); }
+  var _chiave='gx:'+cv.id+':'+fase;
+  eaPrenotaInvio(_chiave, function(ok){
+  if(!ok){ cb&&cb(null, 'gia_inviata'); return; }
   eaInviaMessaggio({ to:em, subject:(fase==='scadenza'?'🛡️ La garanzia della tua auto sta per scadere: prolungala':'🛡️ Aggiungi 12 mesi di garanzia alla tua nuova auto'), html:gxMailHtml(cv, fase, pr, scad, tok) })
     .then(function(r){
-      if(r && r.error){ cb&&cb('errore invio: '+String(r.error).slice(0,80)); return; }
+      if(r && r.error){ eaLiberaInvio(_chiave); cb&&cb('errore invio: '+String(r.error).slice(0,80)); return; }
       var nome=cvNomeCliente(cv.cliente||{})||'cliente';
       gxSalva(cv.id, function(g, x){
         g[fase]=Object.assign(g[fase]||{}, { ts:Date.now(), email:em, prezzo:pr.prezzo, listino:pr.listino, scadenza:scad, tok:tok });
@@ -32460,11 +32659,118 @@ function gxInvia(cv, fase, cb){
       });
       try{ notifPush('Offerta estensione garanzia 24 mesi inviata a '+nome, '🛡️', {tipo:'auto', refId:cv.id, ruoli:['admin','staff','manager']}); }catch(e){}
       cb&&cb(null);
-    }, function(e){ cb&&cb('errore invio: '+String((e&&e.message)||e).slice(0,80)); });
+    }, function(e){ eaLiberaInvio(_chiave); cb&&cb('errore invio: '+String((e&&e.message)||e).slice(0,80)); });
+  });
+}
+/* ===== MODALITA' ANTEPRIMA (06/12/2026, Davide) =====
+   Prima di far partire davvero le mail dell'estensione di garanzia, Davide
+   vuole vedere in CRM > Automazioni a chi andrebbero. Finche' l'anteprima e'
+   accesa NON parte niente (offerta dopo la delibera, offerta prima della
+   scadenza, promemoria tagliando dell'estensione) e non si segna niente sulle
+   pratiche: si mostra solo l'elenco, con la mail che arriverebbe.
+   Accesa di partenza, anche su un dispositivo nuovo; si spegne solo dal
+   pulsante in Automazioni. Lo stato e' condiviso fra i dispositivi (config). */
+var GX_SIM_KEY='ea_gx_simula';
+function gxSimula(){ try{ return localStorage.getItem(GX_SIM_KEY)!=='off'; }catch(e){ return true; } }
+function gxSimulaImposta(on){
+  try{ localStorage.setItem(GX_SIM_KEY, on?'on':'off'); }catch(e){}
+  try{ cfgSupaSave('gx_simula', { on:!!on, da:((typeof _currentUserEmail!=='undefined'&&_currentUserEmail)||''), ts:Date.now() }); }catch(e){}
+}
+try{ setTimeout(function(){ cfgSupaLoad('gx_simula', function(b){ try{ localStorage.setItem(GX_SIM_KEY, (b&&b.on===false)?'off':'on'); }catch(e){} }, function(){ return { on:gxSimula() }; }); }, 3000); }catch(e){}
+function gxSimulaSpegni(){
+  var n=gxAnteprima().manda.length;
+  if(!confirm('Spengo l\u2019anteprima e attivo gli invii VERI?\n\nDa ora le mail dell\u2019estensione di garanzia partono da sole.'+(n?('\nOggi ne partirebbero '+n+'.'):''))) return;
+  gxSimulaImposta(false); try{ crmTab('automazioni'); }catch(e){}
+  if(typeof tcToastNew==='function') tcToastNew('Invii veri attivi: le mail partono da sole', true);
+}
+function gxSimulaAccendi(){ gxSimulaImposta(true); try{ crmTab('automazioni'); }catch(e){} if(typeof tcToastNew==='function') tcToastNew('Anteprima accesa: non parte niente', true); }
+/* Stesse regole di gxControlla e gxCheckTagAuto, ma solo in lettura */
+function gxAnteprima(){
+  var out={ manda:[], chiedi:[], esclusi:[], prossimi:[] }, now=Date.now();
+  var PRIMA=['in_attesa_pagamento','in_attesa_delibera','in_attesa_immatricolazione','da_consegnare'];
+  (cvLoad()||[]).forEach(function(cv){
+    if(!cv || !cv.isContratto || cv.annullato || cv.deleted || (typeof eaCvTest==='function' && eaCvTest(cv))) return;
+    var g=cv.garExt||{}, em=String((cv.cliente&&cv.cliente.email)||'').trim(), km=gxKm(cv);
+    var base={ cv:cv, email:em, km:km, prov:gxProvincia(cv) };
+    /* promemoria tagliando dell'estensione pagata */
+    if(g.pagataTs && cv.consegnatoTs){
+      gxTagPiano(cv).forEach(function(x){ var q=(g.tagAuto||{})[x.k]; if(q && (q.inviatoTs||q.saltato)) return; if(x.data>cvTagOggiIso()) return;
+        var man=gxTagManuale(cv, x.da, x.a);
+        if(man) out.esclusi.push(Object.assign({}, base, { fase:'tag', motivo:'promemoria tagliando '+x.mesi+' mesi: c\u2019\u00e8 gi\u00e0 quello a mano del '+man.data.split('-').reverse().join('/') }));
+        else out.manda.push(Object.assign({}, base, { fase:'tag', titolo:'Promemoria tagliando ('+x.mesi+' mesi dal ritiro)', motivo:em?'':'manca l\u2019email' })); });
+    }
+    if(gxHaEstensione(cv)) return;
+    /* 1) dopo la delibera */
+    if(PRIMA.indexOf(cv.statoVendita)>=0 && cv.finDelibera && cv.finDelibera.confermata && !g.delibera && !g.tentDel){
+      if(!(+(cv.contrattoTs||0)>=GX_DAL)) return;
+      if(km==null){ out.esclusi.push(Object.assign({}, base, { fase:'delibera', motivo:'offerta dopo la delibera: km non indicati' })); return; }
+      if(km>=GX_KM_MAX){ out.esclusi.push(Object.assign({}, base, { fase:'delibera', motivo:'offerta dopo la delibera: '+km.toLocaleString('it-IT')+' km, oltre 50.000' })); return; }
+      out.manda.push(Object.assign({}, base, { fase:'delibera', titolo:'Offerta estensione dopo la delibera', motivo:em?'':'manca l\u2019email' }));
+      return;
+    }
+    /* 3) prima della scadenza dei 12 mesi */
+    if(cv.statoVendita==='consegnato' && cv.consegnatoTs && !g.scadenza){
+      var fine=+cv.consegnatoTs+365*86400000, da=fine-60*86400000;
+      var info=Object.assign({}, base, { fase:'scadenza', fine:fine, da:da });
+      if(now<da){ if(da-now<=30*86400000 && km!=null && km<GX_KM_MAX) out.prossimi.push(info); return; }
+      if(now>=fine) return;
+      if(km==null){ info.motivo='km non indicati sul contratto'; out.esclusi.push(info); return; }
+      if(km>=GX_KM_MAX){ info.motivo=km.toLocaleString('it-IT')+' km, oltre 50.000'; out.esclusi.push(info); return; }
+      if(gxZonaAuto(cv)){ info.titolo='Offerta estensione prima della scadenza (parte da sola)'; info.motivo=em?'':'manca l\u2019email'; out.manda.push(info); }
+      else { info.titolo='Offerta prima della scadenza: te la chiederei'; info.motivo=info.prov?('provincia '+info.prov+', fuori zona'):'provincia non indicata'; out.chiedi.push(info); }
+    }
+  });
+  out.prossimi.sort(function(a,b){ return a.da-b.da; });
+  return out;
+}
+function gxAnteprimaMail(cvId, fase){
+  var cv=cvLoad().filter(function(x){ return x.id===cvId; })[0]; if(!cv) return;
+  var html, ogg;
+  if(fase==='tag'){ html=cvTagMailHtml(cv); ogg='\uD83D\uDD27 \u00c8 ora del tagliando della tua auto'; }
+  else { var pr=gxPrezzi(fase); html=gxMailHtml(cv, fase, pr, Date.now()+pr.giorni*86400000, 'anteprima'); ogg=(fase==='scadenza'?'\uD83D\uDEE1\uFE0F La garanzia della tua auto sta per scadere: prolungala':'\uD83D\uDEE1\uFE0F Aggiungi 12 mesi di garanzia alla tua nuova auto'); }
+  var m=document.getElementById('gx-ant-mail'); if(m) m.remove();
+  m=document.createElement('div'); m.id='gx-ant-mail';
+  m.style.cssText='position:fixed;inset:0;z-index:100096;background:rgba(15,23,42,.6);display:flex;align-items:flex-start;justify-content:center;padding:4vh 10px;overflow:auto;';
+  m.onclick=function(e){ if(e.target===m) m.remove(); };
+  m.innerHTML='<div style="background:#fff;border-radius:14px;max-width:680px;width:100%;overflow:hidden;font-family:inherit;">'
+    +'<div style="display:flex;gap:10px;align-items:center;padding:12px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0;"><div style="flex:1;min-width:0;font-size:13px;"><b>A:</b> '+cvEsc(String((cv.cliente&&cv.cliente.email)||'(manca)'))+'<br><b>Oggetto:</b> '+cvEsc(ogg)+'</div>'
+    +'<button onclick="document.getElementById(\'gx-ant-mail\').remove()" style="padding:7px 12px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;font-family:inherit;font-weight:700;cursor:pointer;">Chiudi</button></div>'
+    +'<iframe id="gx-ant-if" style="width:100%;height:70vh;border:0;"></iframe>'
+    +'<div style="padding:8px 16px;font-size:11.5px;color:#64748b;border-top:1px solid #e2e8f0;">Anteprima: la mail non \u00e8 partita. Il link per firmare qui non funziona.</div></div>';
+  document.body.appendChild(m);
+  try{ document.getElementById('gx-ant-if').srcdoc=html; }catch(e){}
+}
+function gxAnteprimaHtml(){
+  if(!(typeof getCurrentRole==='function' && getCurrentRole()==='admin')) return '';
+  var E=cvEsc, a=gxAnteprima(), sim=gxSimula();
+  var riga=function(x, col, escl){
+    var cv=x.cv, fine=x.fine?(' \u00b7 scade il '+gxDd(x.fine)):'';
+    var pr=(x.fase==='tag'||escl)?'':(' \u00b7 '+fcEu(gxPrezzi(x.fase).prezzo)+' \u20ac');
+    return '<div style="display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid '+col+';font-size:12.5px;">'
+      +'<span style="flex:1;min-width:0;"><b>'+E(cvNomeCliente(cv.cliente||{})||'')+'</b> \u00b7 '+E(gxAuto(cv))+(gxTarga(cv)?(' '+E(gxTarga(cv))):'')
+      +'<br><span style="color:#64748b;">'+(x.titolo?E(x.titolo)+' \u00b7 ':'')+(x.km!=null?(x.km.toLocaleString('it-IT')+' km'):'km ?')+' \u00b7 '+(x.prov?('prov. '+E(x.prov)):'prov. ?')+fine+pr+' \u00b7 '+(x.email?E(x.email):'<b style="color:#dc2626;">senza email</b>')+'</span>'
+      +(x.motivo?('<br><span style="color:#b45309;font-weight:700;">'+E(x.motivo)+'</span>'):'')+'</span>'
+      +(x.fase && x.email && !escl?('<button onclick="gxAnteprimaMail(\''+cv.id+'\',\''+x.fase+'\')" style="padding:6px 10px;border-radius:7px;border:1px solid #cbd5e1;background:#fff;color:#1a4fa0;font-family:inherit;font-weight:700;font-size:12px;cursor:pointer;white-space:nowrap;">Vedi la mail</button>'):'')
+      +'</div>';
+  };
+  var h='<div style="background:'+(sim?'#eef4ff':'#f0fdf4')+';border:2px solid '+(sim?'#1a4fa0':'#16a34a')+';border-radius:16px;padding:18px;margin-bottom:14px;">'
+    +'<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px;"><div style="flex:1;min-width:220px;font-weight:800;font-size:15px;">'
+    +(sim?'\uD83D\uDC41\uFE0F Estensione di garanzia: ANTEPRIMA, non parte niente':'\u2705 Estensione di garanzia: invii veri attivi')+'</div>'
+    +(sim?'<button onclick="gxSimulaSpegni()" style="padding:8px 13px;border-radius:8px;border:none;background:#16a34a;color:#fff;font-family:inherit;font-weight:800;font-size:12.5px;cursor:pointer;">Ho controllato: attiva gli invii</button>'
+         :'<button onclick="gxSimulaAccendi()" style="padding:8px 13px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-family:inherit;font-weight:700;font-size:12.5px;cursor:pointer;">Rimetti l\u2019anteprima</button>')
+    +'</div><div style="font-size:12px;color:#475569;margin-bottom:10px;">'
+    +(sim?'Qui vedi cosa manderei <b>oggi</b> se gli invii fossero attivi. Non viene mandata nessuna mail e sulle pratiche non si segna niente. Apri le mail con \u00abVedi la mail\u00bb e, quando ti va bene, attiva gli invii.'
+         :'Le mail partono da sole nell\u2019orario di apertura. Qui sotto quelle che partono oggi.')+'</div>';
+  h+='<div style="font-weight:800;font-size:13px;margin-top:6px;">'+(sim?'Manderei':'Partono')+' ('+a.manda.length+')</div>'+(a.manda.length?a.manda.map(function(x){ return riga(x,'#c7d7f5'); }).join(''):'<div style="font-size:12px;color:#94a3b8;padding:4px 0;">nessuna</div>');
+  if(a.chiedi.length) h+='<div style="font-weight:800;font-size:13px;margin-top:12px;">Te le chiederei, fuori zona ('+a.chiedi.length+')</div>'+a.chiedi.map(function(x){ return riga(x,'#c7d7f5'); }).join('');
+  if(a.esclusi.length) h+='<details style="margin-top:12px;"><summary style="font-weight:800;font-size:13px;cursor:pointer;">Escluse ('+a.esclusi.length+')</summary>'+a.esclusi.map(function(x){ return riga(x,'#e2e8f0',true); }).join('')+'</details>';
+  if(a.prossimi.length) h+='<details style="margin-top:8px;"><summary style="font-weight:800;font-size:13px;cursor:pointer;">Nei prossimi 30 giorni ('+a.prossimi.length+')</summary>'+a.prossimi.map(function(x){ x=Object.assign({},x,{ titolo:'dal '+gxDd(x.da)+(gxZonaAuto(x.cv)?' parte da sola':' te la chiedo') }); return riga(x,'#e2e8f0'); }).join('')+'</details>';
+  return h+'</div>';
 }
 /* Controllo periodico (gestionale dell'amministratore, orario d'apertura) */
 function gxControlla(){
   try{
+    if(gxSimula()) return;   /* anteprima: non parte niente, si guarda in Automazioni */
     if(!(typeof getCurrentRole==='function' && getCurrentRole()==='admin')) return;
     try{ if(typeof window.eaIsOpen==='function' && !window.eaIsOpen(new Date())) return; }catch(e){}
     var now=Date.now(), list=cvLoad();
@@ -32483,6 +32789,12 @@ function gxControlla(){
       if(gxIdonea(cv,'scadenza') && cv.statoVendita==='consegnato' && cv.consegnatoTs && !g.scadenza){
         var fine=+cv.consegnatoTs + 365*86400000;
         if(now>=fine-60*86400000 && now<fine){
+          if(gxZonaAuto(cv)){
+            /* nelle province vicine parte da sola, senza chiedere */
+            g.scadenza={ auto:true, provincia:gxProvincia(cv), decisa:'si', decisaTs:now }; cv.garExt=g; cv.updatedAt=now; cvSave(list);
+            (function(x){ gxInvia(x, 'scadenza', function(err){ if(err){ gxSalva(x.id, function(gg){ gg.scadenza=Object.assign(gg.scadenza||{}, { errore:err }); }); try{ notifPush('Offerta garanzia (scadenza) NON inviata a '+(cvNomeCliente(x.cliente||{})||'')+': '+err, '\uD83D\uDEE1\uFE0F', {tipo:'auto', refId:x.id, ruoli:['admin']}); }catch(e){} } }); })(cv);
+            return;
+          }
           g.scadenza={ chiestaTs:now }; cv.garExt=g; cv.updatedAt=now; cvSave(list);
           try{ supaUpsert('preventivi', cv); }catch(e){}
           setTimeout(function(){ gxPopup(true); }, 500);
@@ -32543,10 +32855,111 @@ function gxConsegna(id, esito){
   gxSalva(id, function(g){ g.consegna={ esito:esito, ts:Date.now(), da:(typeof _currentUserEmail!=='undefined'?_currentUserEmail:'') }; });
   if(esito==='si' && typeof tcToastNew==='function') tcToastNew('🛡️ Estensione accettata: aggiungila al contratto (garanzia 24 mesi)', true);
 }
-function gxPagata(id){
-  if(!(typeof getCurrentRole==='function' && getCurrentRole()==='admin') && !eaIsContabilita()){ alert('Lo segna l’amministrazione.'); return; }
-  if(!confirm('Segno l’estensione di garanzia come PAGATA (bonifico ricevuto)?')) return;
-  gxSalva(id, function(g){ g.pagataTs=Date.now(); g.pagataDa=(typeof _currentUserEmail!=='undefined'?_currentUserEmail:''); });
+function gxPagata(id){ gxConfermaPag(id); }
+/* ===== ESTENSIONE COMPRATA DOPO LA CONSEGNA (06/12/2026, Davide) =====
+   Il contratto non prevedeva l'estensione: non si tocca. Si apre un
+   INTERVENTO nella scheda del cliente, su quell'auto, con il pagamento da
+   confermare. Prima della consegna invece resta come prima: garanzia 24 mesi
+   e riga di pagamento sul contratto.
+   Alla conferma del pagamento, SOLO se bonifico o POS, partono tre mail:
+   amministrazione (Davide), contabilita' (Arianna) e il cliente. */
+var GX_MAIL_INTERNE=['amministrazione@europaautosrl.it','contabilita@europaautosrl.it'];
+function gxModoEt(m){ try{ var x=eaPagModo(m); if(x) return x.et; }catch(e){} return String(m||''); }
+function gxModoMail(m){ return /bonifico|pos/i.test(String(m||'')); }
+function gxIvSync(){
+  try{
+    var r=(typeof getCurrentRole==='function')?getCurrentRole():'';
+    if(r!=='admin' && !(typeof eaIsContabilita==='function' && eaIsContabilita())) return;
+    if(typeof ivLoad!=='function') return;
+    cvLoad().forEach(function(cv){
+      var g=cv&&cv.garExt; if(!g || !g.accettazione || g.ivId || g.pagataTs || cv.statoVendita!=='consegnato' || cv.deleted) return;
+      /* firmata prima della consegna: e' gia' sul contratto (24 mesi + riga di pagamento), niente intervento */
+      if(String(cv.garanziaMesi||'')==='24' || (cv.pagamenti||[]).some(function(p){ return /estensione garanzia/i.test(String(p&&p.tipo||'')); })) return;
+      if(cv.consegnatoTs && g.accettazione.ts && +g.accettazione.ts < +cv.consegnatoTs) return;
+      var acc=g.accettazione, prezzo=Number(acc.prezzo)||0, oggi=new Date();
+      var key=cv.clienteKey||((typeof clKeyOf==='function')?clKeyOf(cv.cliente||{}):'');
+      var nome=cvNomeCliente(cv.cliente||{})||'';
+      var id='iv_gx_'+String(cv.id).replace(/[^A-Za-z0-9_]/g,'');
+      if(ivById(id)){ gxSalva(cv.id, function(gg){ gg.ivId=id; }); return; }
+      var imp=Math.round(prezzo/1.22*100)/100;
+      var rec={ id:id, clienteKey:key, cliente:nome,
+        veicolo:(gxAuto(cv)+(gxTarga(cv)?(' \u00b7 '+gxTarga(cv)):'')).trim(),
+        data:oggi.getFullYear()+'-'+('0'+(oggi.getMonth()+1)).slice(-2)+'-'+('0'+oggi.getDate()).slice(-2),
+        descrizione:'Estensione garanzia 12 + 12 mesi (motore)',
+        nota:'Firmata online da '+(acc.nome||'')+' il '+gxDd(acc.ts)+' \u00b7 venduta per mail, niente provvigione',
+        garExtCv:cv.id,
+        pagamentoGx:{ importo:prezzo, modo:'bonifico_istantaneo', confermato:false, ts:Date.now() },
+        fatturaTag:{ nome:nome, targa:gxTarga(cv), modello:gxAuto(cv), ivaPct:22, righe:[{ desc:'Estensione garanzia 12 + 12 mesi (organi interni del motore)', qta:1, prezzo:imp, sconto:0 }] },
+        createdAt:Date.now(), updatedAt:Date.now() };
+      var l=ivLoad().slice(); l.push(rec); ivSave(l); ivSupaUpsert(rec);
+      gxSalva(cv.id, function(gg, x){ gg.ivId=id; x.automazioniLog=(x.automazioniLog||[]).concat([{ ts:Date.now(), tipo:'gar_ext_iv', via:'gestionale', esito:'intervento aperto, pagamento da confermare ('+prezzo+' \u20ac)' }]).slice(-20); });
+      try{ notifPush('\uD83D\uDEE1\uFE0F '+nome+' ha comprato l\u2019estensione di garanzia ('+fcEu(prezzo)+' \u20ac): pagamento da confermare negli interventi del cliente', '\uD83D\uDCB3', {tipo:'auto', refId:cv.id, ruoli:['admin','contabilita']}); }catch(e){}
+    });
+  }catch(e){ console.warn('gxIvSync', e); }
+}
+try{ setInterval(gxIvSync, 90000); setTimeout(gxIvSync, 12000); }catch(e){}
+function gxConfermaPag(cvId){
+  if(!(typeof cvPuoConfermarePagamenti==='function' && cvPuoConfermarePagamenti())){ alert('Solo Amministrazione e Contabilit\u00e0 possono confermare i pagamenti.'); return; }
+  var cv=cvLoad().filter(function(x){ return x.id===cvId; })[0]; if(!cv) return;
+  var g=cv.garExt||{}; if(g.pagataTs){ alert('Pagamento gi\u00e0 confermato il '+gxDd(g.pagataTs)+'.'); return; }
+  var prezzo=Number((g.accettazione&&g.accettazione.prezzo)||(g.scadenza&&g.scadenza.prezzo)||(g.delibera&&g.delibera.prezzo))||0;
+  eaPagChiedi({
+    doc:'\uD83D\uDEE1\uFE0F Estensione garanzia 24 mesi',
+    righe:[cvNomeCliente(cv.cliente||{})||'', (gxAuto(cv)+(gxTarga(cv)?(' \u00b7 '+gxTarga(cv)):''))],
+    totale:'\u20ac '+fcEu(prezzo),
+    modoPrec:'bonifico_istantaneo', notaPrec:'',
+    onSalta:function(){},
+    onOk:function(rec){ gxPagamentoFatto(cvId, prezzo, rec.modo, 'intervento'); }
+  });
+}
+/* chiamata sia dall'intervento sia dal pagamento confermato sul contratto */
+function gxPagamentoFatto(cvId, importo, modo, dove){
+  var _ch='gxpag:'+cvId;
+  var _gm=gxModoMail(modo);
+  if(!_gm){ gxPagamentoFatto2(cvId, importo, modo, dove, false); return; }
+  eaPrenotaInvio(_ch, function(ok){ gxPagamentoFatto2(cvId, importo, modo, dove, ok); });
+}
+function gxPagamentoFatto2(cvId, importo, modo, dove, mandaMail){
+  var chi=(typeof _currentUserEmail!=='undefined'&&_currentUserEmail)||'';
+  var cv=gxSalva(cvId, function(g, x){ g.pagataTs=Date.now(); g.pagataDa=chi; g.pagataModo=modo; g.pagataImporto=importo;
+    x.automazioniLog=(x.automazioniLog||[]).concat([{ ts:Date.now(), tipo:'gar_ext_pagata', via:dove, esito:'pagamento confermato: '+gxModoEt(modo)+' '+importo+' \u20ac' }]).slice(-20); });
+  if(!cv) return;
+  try{
+    var g=cv.garExt||{};
+    if(g.ivId && typeof ivById==='function'){
+      var l=ivLoad().slice(), i=l.findIndex(function(x){ return x && x.id===g.ivId; });
+      if(i>=0){ l[i].pagamentoGx=Object.assign({}, l[i].pagamentoGx||{}, { confermato:true, modo:modo, confermatoTs:Date.now(), confermatoDa:chi }); l[i].updatedAt=Date.now(); ivSave(l); ivSupaUpsert(l[i]); }
+    }
+  }catch(e){}
+  var mail=gxModoMail(modo) && mandaMail;
+  /* dal contratto parte gia' la mail "Pagamento confermato" ad amministrazione
+     e contabilita': li' si manda solo quella al cliente, niente doppione */
+  if(mail) gxMailPagamento(cv, importo, modo, dove==='contratto');
+  try{ eaRinfrescaSchedaCliente(); }catch(e){}
+  try{ if(_crmTab==='automazioni') crmTab('automazioni'); }catch(e){}
+  if(typeof tcToastNew==='function') tcToastNew('\u2705 Estensione di garanzia pagata'+(mail?(dove==='contratto'?' \u00b7 mail di attivazione al cliente':' \u00b7 mail inviate a te, ad Arianna e al cliente'):(gxModoMail(modo)?' \u00b7 mail gi\u00e0 inviate':' \u00b7 contanti: nessuna mail')), true);
+}
+function gxMailPagamento(cv, importo, modo, soloCliente){
+  var E=cvEsc, nome=cvNomeCliente(cv.cliente||{})||'', auto=gxAuto(cv), targa=gxTarga(cv);
+  var periodo=cv.consegnatoTs
+    ? ('dal <b>'+gxDd(+cv.consegnatoTs+365*86400000)+'</b> al <b>'+gxDd(+cv.consegnatoTs+730*86400000)+'</b>, cio\u00e8 dal 13\u00b0 al 24\u00b0 mese dalla consegna')
+    : 'per <b>24 mesi dalla consegna</b> dell\u2019auto (12 di garanzia standard + 12 di estensione)';
+  var em=String((cv.cliente&&cv.cliente.email)||'').trim();
+  if(/.+@.+\..+/.test(em)){
+    var hc='<p>Ciao '+E((cv.cliente&&cv.cliente.nome)||'')+',</p>'
+      +'<p>abbiamo ricevuto il tuo pagamento di <b>'+fcEu(importo)+' \u20ac</b> ('+E(gxModoEt(modo))+'): <b>l\u2019estensione di garanzia della tua '+E(auto)+(targa?(' ('+E(targa)+')'):'')+' \u00e8 attiva</b>.</p>'
+      +'<p>La copertura sugli organi interni del motore vale '+periodo+', con le condizioni che hai firmato.</p>'
+      +'<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:12px 14px;color:#92400e;font-size:14px;line-height:1.5;">\uD83D\uDD27 Per mantenerla attiva i tagliandi vanno fatti da noi, nei tempi previsti dal costruttore. Per prenotare chiama o scrivi su WhatsApp allo 02 9181820.</div>'
+      +'<p>Grazie per la fiducia!<br><b>Il team di Europa Auto</b></p>';
+    try{ eaInviaMessaggio({ to:em, subject:'\u2705 Pagamento ricevuto: la tua estensione di garanzia \u00e8 attiva', html:(typeof eaMailWrap==='function')?eaMailWrap(hc):hc }); }catch(e){}
+  }
+  var hi='<p><b>Pagamento estensione di garanzia confermato</b></p>'
+    +'<p>Cliente: <b>'+E(nome)+'</b><br>Auto: '+E(auto)+' '+E(targa)+'<br>Importo: <b>'+fcEu(importo)+' \u20ac</b><br>Pagamento: <b>'+E(gxModoEt(modo))+'</b><br>'
+    +'Registrato su: '+(cv.statoVendita==='consegnato'?'intervento nella scheda del cliente (auto gi\u00e0 consegnata)':'contratto (auto non ancora consegnata)')+'<br>'
+    +'Confermato da: '+E((typeof _currentUserEmail!=='undefined'&&_currentUserEmail)||'')+' il '+new Date().toLocaleString('it-IT')+'<br>'
+    +'Venduta per mail: nessuna provvigione al venditore.</p>'
+    +(em?('<p>Al cliente ('+E(em)+') \u00e8 arrivata la conferma che l\u2019estensione \u00e8 attiva.</p>'):'<p>\u26a0 Il cliente non ha email: avvisalo tu.</p>');
+  if(!soloCliente) GX_MAIL_INTERNE.forEach(function(to){ try{ eaInviaMessaggio({ to:to, subject:'\uD83D\uDCB3 Estensione garanzia pagata \u2014 '+(targa||nome), html:(typeof eaMailWrap==='function')?eaMailWrap(hi):hi }); }catch(e){} });
 }
 /* riquadro sulle schede NON consegnate */
 function cvGarExtBox(cv){
@@ -32572,15 +32985,17 @@ function cvGarExtRiga(cv, riga, lab, bt){
     if(!gxIdonea(cv,'scadenza')) return '';
     var g=cv.garExt||{}, t='', a='';
     var fine=cv.consegnatoTs?(+cv.consegnatoTs+365*86400000):0;
-    if(g.pagataTs) t='<span style="color:#16a34a;font-weight:700;">\u2713 estensione pagata il '+gxDd(g.pagataTs)+'</span>';
-    else if(g.accettazione) t='<span style="color:#16a34a;font-weight:700;">\u2713 firmata online il '+gxDd(g.accettazione.ts)+' \u00b7 bonifico da verificare</span>';
+    if(g.pagataTs){ t='<span style="color:#16a34a;font-weight:700;">\u2713 estensione pagata il '+gxDd(g.pagataTs)+'</span>';
+      try{ var _ta=g.tagAuto||{}; t+=' \u00b7 tagliando: '+gxTagPiano(cv).map(function(x){ var q=_ta[x.k]||{}; var man=gxTagManuale(cv,x.da,x.a);
+        return q.inviatoTs?('mail '+x.mesi+' mesi inviata'):(q.saltato||man)?(x.mesi+' mesi: c\u2019\u00e8 gi\u00e0 quello a mano'):(x.mesi+' mesi il '+x.data.split('-').reverse().join('/')); }).join(', '); }catch(e){} }
+    else if(g.accettazione) t='<span style="color:#16a34a;font-weight:700;">\u2713 firmata online il '+gxDd(g.accettazione.ts)+' \u00b7 pagamento da confermare (negli interventi del cliente)</span>';
     else if(g.consegna && g.consegna.esito==='si') t='<span style="color:#16a34a;font-weight:700;">✓ accettata alla consegna</span>';
     else if(g.scadenza && g.scadenza.ts) t='offerta di scadenza inviata il '+gxDd(g.scadenza.ts);
     else if(g.scadenza && g.scadenza.decisa==='no') t='offerta di scadenza: non mandata';
     else if(g.scadenza && g.scadenza.chiestaTs) { t='<span style="color:#b45309;font-weight:700;">scade il '+gxDd(fine)+': mandare l’offerta?</span>';
       if(getCurrentRole()==='admin') a='<button onclick="event.stopPropagation();gxDecidi(\''+cv.id+'\',true)" style="'+bt+'border:1px solid #86efac;background:#f0fdf4;color:#166534;">Manda</button><button onclick="event.stopPropagation();gxDecidi(\''+cv.id+'\',false)" style="'+bt+'border:1px solid #e2e8f0;background:#fff;color:#64748b;font-weight:700;">No</button>'; }
     else t='12 mesi, fino al '+gxDd(fine)+(fine?' · te lo chiedo 60 giorni prima':'');
-    if(!g.pagataTs && ((g.scadenza&&g.scadenza.ts)||(g.delibera&&g.delibera.ts)) && getCurrentRole()==='admin')
+    if(!g.pagataTs && ((g.scadenza&&g.scadenza.ts)||(g.delibera&&g.delibera.ts)) && cvPuoConfermarePagamenti())
       a+='<button onclick="event.stopPropagation();gxPagata(\''+cv.id+'\')" style="'+bt+'border:1px solid #bfdbfe;background:#eff6ff;color:#1a4fa0;">Segna pagata</button>';
     return '<div style="'+riga+'"><span style="'+lab+'">🛡️ Garanzia</span><span style="flex:1;min-width:0;font-size:11.5px;color:#475569;">'+t+'</span>'+a+'</div>';
   }catch(e){ return ''; }
@@ -32641,7 +33056,7 @@ function cvTagMailHtml(cv){
   var auto=String(((a.marca||'')+' '+(a.modello||'')).trim()||cv.autoDesc||'auto');
   var targa=cv.nuovaTarga||a.targa||'';
   var cons=cv.consegnatoTs?new Date(cv.consegnatoTs).toLocaleDateString('it-IT'):'';
-  var gar=!!(cv.garanziaMotore&&cv.garanziaMotore.acquistata) || String(cv.garanziaMesi||'')==='24';
+  var gar=!!(cv.garanziaMotore&&cv.garanziaMotore.acquistata) || String(cv.garanziaMesi||'')==='24' || !!(cv.garExt&&cv.garExt.pagataTs);
   var h='<p>Ciao '+docEsc(nome||'')+',</p>'
     +'<p>\u00e8 arrivato il momento del <b>tagliando</b> della tua <b>'+docEsc(auto)+'</b>'+(targa?(' ('+docEsc(targa)+')'):'')+(cons?(', che hai ritirato da noi il '+cons):'')+'.</p>'
     +'<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:16px 18px;margin:16px 0;">'
@@ -32679,16 +33094,91 @@ function cvCheckPromTagliando(){
         try{ if(typeof cvVendRender==='function') cvVendRender(); }catch(e){}
       };
       if(!/.+@.+\..+/.test(em)){ fine(cv.id, 'manca l\u2019email del cliente'); return; }
-      (function(id, em){
-        eaInviaMessaggio({ to:em, subject:'\uD83D\uDD27 \u00c8 ora del tagliando della tua auto', html:cvTagMailHtml(cv) })
-          .then(function(r){ if(r && r.error) fine(id, 'errore invio: '+String(r.error).slice(0,80), em); else fine(id, 'inviata', em); },
-                function(e){ fine(id, 'errore invio: '+String((e&&e.message)||e).slice(0,80), em); });
-      })(cv.id, em);
+      (function(id, em, ch){
+        eaPrenotaInvio(ch, function(ok){
+          if(!ok){ fine(id, 'inviata', em); return; }   /* l'ha gia' mandata un altro dispositivo */
+          eaInviaMessaggio({ to:em, subject:'\uD83D\uDD27 \u00c8 ora del tagliando della tua auto', html:cvTagMailHtml(cv) })
+            .then(function(r){ if(r && r.error){ eaLiberaInvio(ch); fine(id, 'errore invio: '+String(r.error).slice(0,80), em); } else fine(id, 'inviata', em); },
+                  function(e){ eaLiberaInvio(ch); fine(id, 'errore invio: '+String((e&&e.message)||e).slice(0,80), em); });
+        });
+      })(cv.id, em, 'tagman:'+cv.id+':'+p.data+':'+(p.impostatoTs||''));
       return;   /* uno al giro */
     }
   }catch(e){ console.warn('cvCheckPromTagliando', e); }
 }
 try{ setInterval(cvCheckPromTagliando, 60000); setTimeout(cvCheckPromTagliando, 12000); }catch(e){}
+/* ===== PROMEMORIA TAGLIANDO AUTOMATICO PER CHI HA L'ESTENSIONE (06/12/2026) =====
+   Chi ha pagato l'estensione di garanzia (garExt.pagataTs) riceve da solo la
+   mail del tagliando a 11 mesi dal ritiro (tagliando del primo anno) e a 23
+   mesi (secondo anno, quello coperto dall'estensione).
+   NON deve accavallarsi con il promemoria che Davide imposta a mano sulla
+   scheda delle consegnate: se in quello stesso anno ce n'e' gia' uno a mano
+   (inviato o programmato, per esempio a 6 mesi), quello automatico si salta.
+   Dati: cv.garExt.tagAuto = { m11:{data, inviatoTs|saltato, esito}, m23:{...} } */
+var GX_TAG_MESI=[11, 23];
+function gxAddMesi(ts, m){ var d=new Date(ts); d.setMonth(d.getMonth()+m); return d; }
+function gxIso(d){ return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2); }
+/* promemoria messi a mano (programmati o gia' inviati) che cadono nell'anno dato */
+function gxTagManuale(cv, daIso, aIso){
+  var l=[]; if(cv.promTagliando && cv.promTagliando.data) l.push(cv.promTagliando);
+  (cv.promTagliandoStorico||[]).forEach(function(x){ if(x && x.data) l.push(x); });
+  try{ pfTagDiTarga(cv.nuovaTarga||(cv.autoSnapshot&&cv.autoSnapshot.targa)).forEach(function(x){ if(x.fonte==='proforma') l.push(x); }); }catch(e){}
+  for(var i=0;i<l.length;i++){ if(l[i].data>=daIso && l[i].data<aIso) return l[i]; }
+  return null;
+}
+function gxTagPiano(cv){
+  if(!cv || !cv.consegnatoTs) return [];
+  return GX_TAG_MESI.map(function(m){
+    var anno=Math.floor((m+1)/12)-1;   /* 11 -> primo anno, 23 -> secondo */
+    return { k:'m'+m, mesi:m, data:gxIso(gxAddMesi(+cv.consegnatoTs, m)),
+      da:gxIso(gxAddMesi(+cv.consegnatoTs, anno*12)), a:gxIso(gxAddMesi(+cv.consegnatoTs, (anno+1)*12)) };
+  });
+}
+function gxCheckTagAuto(){
+  try{
+    if(typeof gxSimula==='function' && gxSimula()) return;   /* anteprima: non parte niente */
+    if(!(typeof getCurrentRole==='function' && getCurrentRole()==='admin')) return;
+    try{ if(typeof window.eaIsOpen==='function' && !window.eaIsOpen(new Date())) return; }catch(e){}
+    var oggi=cvTagOggiIso(), list=cvLoad(), now=Date.now();
+    for(var i=0;i<list.length;i++){
+      var cv=list[i], g=cv&&cv.garExt;
+      if(!g || !g.pagataTs || !cv.consegnatoTs || cv.deleted || cv.annullato) continue;
+      var piano=gxTagPiano(cv);
+      for(var j=0;j<piano.length;j++){
+        var s0=piano[j], t=(g.tagAuto=g.tagAuto||{})[s0.k];
+        if(t && (t.inviatoTs || t.saltato)) continue;
+        if(s0.data>oggi) continue;
+        if(t && t.tentativoTs && now-t.tentativoTs<30*60000) continue;
+        var man=gxTagManuale(cv, s0.da, s0.a);
+        var tardi=(now-new Date(s0.data).getTime())>30*86400000;
+        if(man || tardi){
+          g.tagAuto[s0.k]={ data:s0.data, saltato:Date.now(), esito:man?('gi\u00e0 impostato a mano per il '+man.data.split('-').reverse().join('/')):'troppo tardi' };
+          cv.automazioniLog=(cv.automazioniLog||[]).concat([{ ts:Date.now(), tipo:'mail_tagliando', via:'automatico', esito:'saltato ('+s0.mesi+' mesi): '+g.tagAuto[s0.k].esito }]).slice(-20);
+          cv.updatedAt=Date.now(); cvSave(list); try{ supaUpsert('preventivi', cv); }catch(e){}
+          continue;
+        }
+        var em=String((cv.cliente&&cv.cliente.email)||'').trim();
+        g.tagAuto[s0.k]={ data:s0.data, tentativoTs:now }; cv.updatedAt=now; cvSave(list); try{ supaUpsert('preventivi', cv); }catch(e){}
+        (function(id, k, mesi, em){
+          var fine=function(esito){
+            gxSalva(id, function(gg, x){ gg.tagAuto=gg.tagAuto||{}; gg.tagAuto[k]=Object.assign(gg.tagAuto[k]||{}, { inviatoTs:Date.now(), esito:esito, email:em });
+              x.automazioniLog=(x.automazioniLog||[]).concat([{ ts:Date.now(), tipo:'mail_tagliando', via:(esito==='inviata'?'mail':'manuale'), esito:(esito==='inviata'?('automatico estensione ('+mesi+' mesi): inviata a '+em):esito) }]).slice(-20); });
+            try{ notifPush(esito==='inviata'?('Promemoria tagliando (estensione garanzia) inviato a '+(cvNomeCliente(cv.cliente||{})||'')):('Promemoria tagliando NON inviato a '+(cvNomeCliente(cv.cliente||{})||'')+': '+esito), '\uD83D\uDD27', {tipo:'auto', refId:id, ruoli:['admin']}); }catch(e){}
+          };
+          if(!/.+@.+\..+/.test(em)){ fine('manca l\u2019email del cliente'); return; }
+          var ch='tagauto:'+id+':'+k;
+          eaPrenotaInvio(ch, function(ok){
+            if(!ok){ fine('inviata'); return; }
+            eaInviaMessaggio({ to:em, subject:'\uD83D\uDD27 \u00c8 ora del tagliando della tua auto', html:cvTagMailHtml(cv) })
+              .then(function(r){ if(r && r.error) eaLiberaInvio(ch); fine(r && r.error ? ('errore invio: '+String(r.error).slice(0,80)) : 'inviata'); }, function(e){ eaLiberaInvio(ch); fine('errore invio: '+String((e&&e.message)||e).slice(0,80)); });
+          });
+        })(cv.id, s0.k, s0.mesi, em);
+        return;   /* uno al giro */
+      }
+    }
+  }catch(e){ console.warn('gxCheckTagAuto', e); }
+}
+try{ setInterval(gxCheckTagAuto, 60000); setTimeout(gxCheckTagAuto, 25000); }catch(e){}
 /* ===== VIDEO DELL'AUTO SU WHATSAPP, COL PREVENTIVO =====
    Un'ora dopo il preventivo (stesso momento della mail), se il cliente ha
    un cellulare e l'auto ha la versione WhatsApp del video, parte il modello
@@ -36282,7 +36772,7 @@ function parInit(){
   h+=sitoFinHtml();
   h+=sitoAssicHtml();
   h+=sitoBannerHtml();
-  h+=sitoNltHtml();
+  h+='<div style="margin:22px 0 6px;padding:12px 14px;border:1px solid #bfdbfe;background:#f5f9ff;border-radius:11px;font-size:13px;color:#1e3a8a;">\uD83D\uDD11 Le offerte di <b>noleggio a lungo termine</b> del sito ora si gestiscono da <b>Magazzino \u203a Auto online \u203a Noleggio LT sul sito</b>.</div>';
   h+='</div>';
   h+='<div class="par-tab" data-tab="sistema">';
   h+='<div style="font-size:12.5px;color:#64748b;margin:2px 0 6px;line-height:1.5;">Modalit\u00e0 demo e strumenti di controllo della sincronizzazione.</div>';
@@ -38782,7 +39272,129 @@ function tgGenera(){
   if(typeof tcToastNew==='function') tcToastNew('\uD83E\uDDFE Fattura tagliando n. '+num+'/'+y+' generata', true);
   tgRender();
   tgScarica(_tgId);
+  var _idPf=_tgId; setTimeout(function(){ try{ pfTagChiedi(_idPf); }catch(e){ console.warn('pfTagChiedi', e); } }, 600);
 }
+/* ===== PROMEMORIA TAGLIANDO DALLA PROFORMA (06/12/2026, Davide) =====
+   Chi fa il tagliando da noi lo sappiamo dalla proforma. Appena generata,
+   il gestionale chiede se programmare la mail del prossimo tagliando a 11
+   mesi dalla data della proforma (data ed email si possono correggere).
+   Il promemoria sta sul documento (appuntamento o intervento):
+   rec.promTagliando = { data, email, nome, targa, modello, impostatoDa, impostatoTs, inviatoTs, esito }.
+   Niente doppioni sulla stessa targa:
+   - un promemoria ancora da mandare per la stessa auto viene sostituito;
+   - quelli automatici dell'estensione di garanzia si saltano se nello stesso
+     anno c'e' gia' questo;
+   - al momento dell'invio si salta se alla stessa auto e' gia' partito un
+     promemoria negli ultimi 60 giorni. */
+function pfTarga(t){ return String(t||'').toUpperCase().replace(/[^A-Z0-9]/g,''); }
+function pfDocs(){
+  var out=[];
+  try{ (typeof ccLoad==='function'?ccLoad():[]).forEach(function(x){ if(x) out.push({ rec:x, fonte:'cc' }); }); }catch(e){}
+  try{ (typeof ivLoad==='function'?ivLoad():[]).forEach(function(x){ if(x) out.push({ rec:x, fonte:'iv' }); }); }catch(e){}
+  return out;
+}
+/* tutti i promemoria (programmati o inviati) di una targa, da qualsiasi parte */
+function pfTagDiTarga(targa, escludiId){
+  var t=pfTarga(targa), out=[]; if(!t) return out;
+  pfDocs().forEach(function(d){ var p=d.rec.promTagliando; if(d.rec.id===escludiId || !p || !p.data || p.annullato) return; if(pfTarga(p.targa)===t) out.push({ data:p.data, inviatoTs:p.inviatoTs, fonte:'proforma', id:d.rec.id }); });
+  try{ cvLoad().forEach(function(cv){
+    if(!cv || cv.deleted) return; var tg=pfTarga(cv.nuovaTarga||(cv.autoSnapshot&&cv.autoSnapshot.targa)); if(tg!==t) return;
+    var l=[]; if(cv.promTagliando&&cv.promTagliando.data) l.push(cv.promTagliando); (cv.promTagliandoStorico||[]).forEach(function(x){ if(x&&x.data) l.push(x); });
+    l.forEach(function(x){ out.push({ data:x.data, inviatoTs:x.inviatoTs, fonte:'scheda consegnate', id:cv.id }); });
+    var ta=(cv.garExt&&cv.garExt.tagAuto)||{}; Object.keys(ta).forEach(function(k){ if(ta[k]&&ta[k].inviatoTs) out.push({ data:ta[k].data, inviatoTs:ta[k].inviatoTs, fonte:'automatico estensione', id:cv.id }); });
+  }); }catch(e){}
+  return out;
+}
+function pfTagEmail(c){
+  var em=String(c.email||'').trim(); if(/.+@.+\..+/.test(em)) return em;
+  try{ var a=tgAnagraficaDi(c); if(a && /.+@.+\..+/.test(a.email||'')) return a.email; }catch(e){}
+  try{ var t=pfTarga((c.fatturaTag||{}).targa);
+    if(t){ var cv=cvLoad().filter(function(x){ return x && pfTarga(x.nuovaTarga||(x.autoSnapshot&&x.autoSnapshot.targa))===t && x.cliente && x.cliente.email; })[0]; if(cv) return cv.cliente.email; } }catch(e){}
+  try{ if(c.clienteKey && typeof clStore==='function'){ var s0=clStore()[c.clienteKey]; if(s0 && s0.email) return s0.email; } }catch(e){}
+  return '';
+}
+function pfTagChiedi(id){
+  var c=tgById(id); if(!c) return; var f=c.fatturaTag||{}; if(!f.numero) return;
+  var base=(f.data&&/^\d{4}-\d{2}-\d{2}$/.test(f.data))?new Date(f.data+'T12:00:00'):new Date();
+  var data=gxIso(gxAddMesi(base.getTime(), 11));
+  var em=pfTagEmail(c), E=tgEsc;
+  var gia=pfTagDiTarga(f.targa, id).filter(function(x){ return !x.inviatoTs && x.data>=cvTagOggiIso(); });
+  var old=document.getElementById('pf-tag-pop'); if(old) old.remove();
+  var m=document.createElement('div'); m.id='pf-tag-pop';
+  m.style.cssText='position:fixed;inset:0;z-index:100095;background:rgba(15,23,42,.55);display:flex;align-items:flex-start;justify-content:center;padding:10vh 12px 12px;overflow:auto;';
+  var inp='width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;font-size:14px;';
+  m.innerHTML='<div style="background:#fff;border-radius:16px;max-width:460px;width:100%;overflow:hidden;box-shadow:0 30px 80px -20px rgba(15,23,42,.5);font-family:inherit;">'
+    +'<div style="background:#1a4fa0;color:#fff;padding:14px 18px;font-weight:800;font-size:15px;">\uD83D\uDD27 Programmo il promemoria del prossimo tagliando?</div>'
+    +'<div style="padding:14px 18px;font-size:13px;color:#334155;line-height:1.5;">'
+      +'<b>'+E(f.nome||'')+'</b>'+((f.modello||f.targa)?(' \u00b7 '+E([f.modello,f.targa].filter(Boolean).join(' '))):'')+'<br>'
+      +'Il cliente riceve per mail il promemoria a <b>11 mesi</b> da questa proforma.'
+      +'<div style="display:grid;grid-template-columns:1fr 1.4fr;gap:10px;margin-top:12px;">'
+        +'<label style="font-size:11.5px;font-weight:700;color:#64748b;">Giorno dell\u2019invio<input id="pf-tag-data" type="date" min="'+cvTagOggiIso()+'" value="'+data+'" style="'+inp+'margin-top:3px;"></label>'
+        +'<label style="font-size:11.5px;font-weight:700;color:#64748b;">Email del cliente<input id="pf-tag-email" type="email" value="'+E(em)+'" placeholder="scrivila qui" style="'+inp+'margin-top:3px;"></label>'
+      +'</div>'
+      +(f.targa?'':'<div style="margin-top:10px;color:#b45309;font-size:12px;">\u26a0 Sulla proforma manca la targa: senza targa non posso controllare i doppioni con gli altri promemoria.</div>')
+      +(gia.length?('<div style="margin-top:10px;background:#fffbeb;border:1px solid #fde68a;border-radius:9px;padding:8px 10px;color:#92400e;font-size:12px;">Per questa auto c\u2019\u00e8 gi\u00e0 un promemoria programmato: '+gia.map(function(x){ return x.data.split('-').reverse().join('/')+' ('+x.fonte+')'; }).join(', ')+'. '+(gia.some(function(x){ return x.fonte==='proforma'; })?'Quello da una proforma precedente viene sostituito da questo.':'')+'</div>'):'')
+    +'</div>'
+    +'<div style="display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid #eef2f7;background:#f8fafc;">'
+      +'<button onclick="document.getElementById(\'pf-tag-pop\').remove()" style="padding:9px 14px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-family:inherit;font-weight:700;font-size:13px;cursor:pointer;">No, grazie</button>'
+      +'<button onclick="pfTagSalva(\''+E(id)+'\')" style="padding:9px 16px;border-radius:8px;border:none;background:#16a34a;color:#fff;font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;">S\u00ec, programma</button>'
+    +'</div></div>';
+  document.body.appendChild(m);
+}
+function pfTagSalva(id){
+  var data=(document.getElementById('pf-tag-data')||{}).value||'';
+  var em=String((document.getElementById('pf-tag-email')||{}).value||'').trim();
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(data) || data<cvTagOggiIso()){ alert('Scegli un giorno da oggi in avanti.'); return; }
+  if(!/.+@.+\..+/.test(em)){ alert('Scrivi l\u2019email del cliente: senza email il promemoria non pu\u00f2 partire.'); return; }
+  var _f=tgListaFonte(id), list=_f.list, i=list.findIndex(function(x){ return x.id===id; }); if(i<0) return;
+  var f=list[i].fatturaTag||{}, t=pfTarga(f.targa);
+  list[i].promTagliando={ data:data, email:em, nome:f.nome||'', targa:f.targa||'', modello:f.modello||'', proforma:(f.numero?(f.numero+'/'+f.anno):''), impostatoDa:((typeof _currentUserEmail!=='undefined'&&_currentUserEmail)||''), impostatoTs:Date.now() };
+  list[i].updatedAt=Date.now(); _f.salva(list); if(_f.upsert) try{ _f.upsert(list[i]); }catch(e){}
+  /* il promemoria di una proforma precedente della stessa auto, non ancora partito, lascia il posto a questo */
+  if(t){ ['cc','iv'].forEach(function(fo){
+    var F=(fo==='iv')?tgListaFonte('iv_x'):tgListaFonte('cc_x'), L=F.list, ch=[];
+    L.forEach(function(r){ var p=r&&r.promTagliando; if(!r || r.id===id || !p || p.inviatoTs || p.annullato) return; if(pfTarga(p.targa)===t){ p.annullato=Date.now(); p.esito='sostituito dalla proforma '+(f.numero?(f.numero+'/'+f.anno):''); r.updatedAt=Date.now(); ch.push(r); } });
+    if(ch.length){ F.salva(L); if(F.upsert) ch.forEach(function(r){ try{ F.upsert(r); }catch(e){} }); }
+  }); }
+  var m=document.getElementById('pf-tag-pop'); if(m) m.remove();
+  if(typeof tcToastNew==='function') tcToastNew('\uD83D\uDD27 Promemoria tagliando programmato per il '+data.split('-').reverse().join('/'), true);
+}
+function pfCheckTag(){
+  try{
+    if(!(typeof getCurrentRole==='function' && getCurrentRole()==='admin')) return;
+    try{ if(typeof window.eaIsOpen==='function' && !window.eaIsOpen(new Date())) return; }catch(e){}
+    var oggi=cvTagOggiIso(), now=Date.now();
+    var docs=pfDocs();
+    for(var k=0;k<docs.length;k++){
+      var r=docs[k].rec, p=r.promTagliando;
+      if(!p || !p.data || p.inviatoTs || p.annullato || r.deleted || p.data>oggi) continue;
+      if(p.tentativoTs && now-p.tentativoTs<30*60000) continue;
+      var F=tgListaFonte(r.id), L=F.list, i=L.findIndex(function(x){ return x.id===r.id; }); if(i<0) continue;
+      var rec=L[i], q=rec.promTagliando;
+      /* doppione: alla stessa auto e' gia' partito un promemoria negli ultimi 60 giorni */
+      var recente=pfTagDiTarga(q.targa, rec.id).filter(function(x){ return x.inviatoTs && now-x.inviatoTs<60*86400000; })[0];
+      if(recente){ q.inviatoTs=now; q.esito='saltato: alla stessa auto \u00e8 gi\u00e0 partito un promemoria il '+new Date(recente.inviatoTs).toLocaleDateString('it-IT')+' ('+recente.fonte+')'; rec.updatedAt=now; F.salva(L); if(F.upsert) try{ F.upsert(rec); }catch(e){} continue; }
+      q.tentativoTs=now; rec.updatedAt=now; F.salva(L); if(F.upsert) try{ F.upsert(rec); }catch(e){}
+      var finto={ cliente:{ nome:(String(q.nome||'').split(/\s+/)[0]||'') }, autoSnapshot:{ marca:'', modello:q.modello||'', targa:q.targa||'' },
+        garExt:(function(){ var t=pfTarga(q.targa), cv=t?cvLoad().filter(function(x){ return x && x.garExt && x.garExt.pagataTs && pfTarga(x.nuovaTarga||(x.autoSnapshot&&x.autoSnapshot.targa))===t; })[0]:null; return cv?cv.garExt:null; })() };
+      (function(id, em){
+        var fine=function(esito){
+          var F2=tgListaFonte(id), L2=F2.list, j=L2.findIndex(function(x){ return x.id===id; }); if(j<0) return;
+          var qq=L2[j].promTagliando||{}; qq.inviatoTs=Date.now(); qq.esito=esito; L2[j].promTagliando=qq; L2[j].updatedAt=Date.now(); F2.salva(L2); if(F2.upsert) try{ F2.upsert(L2[j]); }catch(e){}
+          try{ notifPush(esito==='inviata'?('Promemoria tagliando inviato a '+(qq.nome||em)+' (da proforma)'):('Promemoria tagliando NON inviato a '+(qq.nome||'')+': '+esito), '\uD83D\uDD27', {tipo:'auto', refId:id, ruoli:['admin']}); }catch(e){}
+        };
+        var ch='tagpf:'+id+':'+q.data+':'+(q.impostatoTs||'');
+        eaPrenotaInvio(ch, function(ok){
+          if(!ok){ fine('inviata'); return; }
+          eaInviaMessaggio({ to:em, subject:'\uD83D\uDD27 \u00c8 ora del tagliando della tua auto', html:cvTagMailHtml(finto) })
+            .then(function(x){ if(x && x.error) eaLiberaInvio(ch); fine(x && x.error ? ('errore invio: '+String(x.error).slice(0,80)) : 'inviata'); }, function(e){ eaLiberaInvio(ch); fine('errore invio: '+String((e&&e.message)||e).slice(0,80)); });
+        });
+      })(rec.id, q.email);
+      return;   /* uno al giro */
+    }
+  }catch(e){ console.warn('pfCheckTag', e); }
+}
+try{ setInterval(pfCheckTag, 60000); setTimeout(pfCheckTag, 30000); }catch(e){}
 
 function tgAnnulla(id){
   var c=tgById(id); if(!c || !c.fatturaTag || !c.fatturaTag.numero) return;
@@ -45626,6 +46238,12 @@ function cvVendConfermaPag(id, ri){
     }
   }catch(e){}
   cvVendNotificaMail(cv,p);
+  /* 06/12/2026: estensione di garanzia sul contratto (comprata prima della
+     consegna). Pagata con bonifico o POS: mail a Davide, Arianna e cliente. */
+  try{ if(/estensione garanzia/i.test(String(p.tipo||''))){
+    var _gm=/pos/i.test(String(p.metodo||''))?'pos':(/bonifico/i.test(String(p.metodo||''))?'bonifico_istantaneo':String(p.metodo||''));
+    setTimeout(function(){ gxPagamentoFatto(cv.id, cvNum(p.importo), _gm, 'contratto'); }, 50);
+  } }catch(e){}
   /* Con la mail sospesa non si segna nemmeno "gia' inviata": se un domani si
      riattiva, le pratiche di questi mesi risulterebbero avvisate senza che
      nessuno abbia ricevuto niente. */
@@ -46048,10 +46666,19 @@ function cvRecMail(id, tipo){
 /* ===== GARANZIA MOTORE 2 ANNI / 40.000 KM =====
    Si propone alla consegna (ha preso il posto del pacchetto auto di
    cortesia). Copre SOLO la rottura del motore, non gli organi esterni.
-   200 euro, pagati il giorno della consegna; al venditore 10 euro. */
+   Prezzo: listino garanzia 24 mesi meno lo sconto (vedi sotto, 360 dal
+   06/12/2026; prima 200), pagati il giorno della consegna; al venditore 10 euro. */
 var CV_GAR_MOTORE={ prezzo:200, mesi:24, kmMax:50000, provv:10,
   titolo:'Garanzia Motore 24 mesi',
   testo:'Copre esclusivamente la rottura meccanica del motore (basamento, testata, alberi, pistoni, bielle e valvole). Sono esclusi gli organi esterni e ausiliari (turbina, iniezione, frizione, cambio, impianto elettrico, raffreddamento, scarico, accessori) e ogni componente soggetto a usura. Validit\u00e0: 24 mesi dalla data di consegna. Attivabile solo su veicoli con percorrenza non superiore a 50.000 km al momento della consegna. La garanzia \u00e8 valida a condizione che il cliente esegua presso l\u2019officina di Europa Auto S.r.l. il tagliando di manutenzione entro 12 mesi dalla consegna (o entro i chilometri previsti dal costruttore, se raggiunti prima): il mancato tagliando nei termini fa decadere la garanzia. Il costo del tagliando non \u00e8 compreso nel prezzo della garanzia.' };
+/* 06/12/2026 (Davide): e' la stessa garanzia dell'offerta per mail. Il
+   prezzo non e' piu' 200 fisso: listino della garanzia 24 mesi (Parametri,
+   oggi 400) meno lo sconto dell'offerta (oggi 10%) = 360. I contratti gia'
+   chiusi restano con il prezzo che c'era (e' salvato sulla pratica). */
+try{
+  Object.defineProperty(CV_GAR_MOTORE, 'prezzo', { configurable:true, enumerable:true, get:function(){ try{ var r=gxPrezzi('delibera'); if(r.listino>0) return r.prezzo; }catch(e){} return 360; } });
+  Object.defineProperty(CV_GAR_MOTORE, 'listino', { configurable:true, enumerable:true, get:function(){ try{ var r=gxPrezzi('delibera'); if(r.listino>0) return r.listino; }catch(e){} return 400; } });
+}catch(e){}
 function cvVendConsegna(id){
   var cv=cvLoad().filter(function(x){return x.id===id;})[0]; if(!cv){ alert('Contratto non trovato.'); return; }
   /* chilometri dell'auto: la garanzia si puo' attivare solo fino a 50.000 */
@@ -46092,7 +46719,7 @@ function cvVendConsegna(id){
     /* ── l'ultima proposta, quella che conta: la garanzia motore ── */
     +'<div style="background:linear-gradient(135deg,#eff6ff,#f0fdf4);border:2px solid #1a4fa0;border-radius:12px;padding:14px;margin-bottom:16px;">'
     +'<div style="font-size:11px;font-weight:800;color:#1a4fa0;text-transform:uppercase;letter-spacing:.08em;margin-bottom:4px;">\u2b50 Da proporre al cliente</div>'
-    +'<div style="font-size:15px;font-weight:800;color:#0f172a;">'+CV_GAR_MOTORE.titolo+' \u2014 '+CV_GAR_MOTORE.prezzo+' \u20ac</div>'
+    +'<div style="font-size:15px;font-weight:800;color:#0f172a;">'+CV_GAR_MOTORE.titolo+' \u2014 '+(CV_GAR_MOTORE.listino>CV_GAR_MOTORE.prezzo?('<s style="color:#94a3b8;font-weight:600;">'+fcEu(CV_GAR_MOTORE.listino).replace(',00','')+' \u20ac</s> '):'')+fcEu(CV_GAR_MOTORE.prezzo).replace(',00','')+' \u20ac</div>'
     +'<div style="font-size:13px;color:#334155;margin-top:5px;line-height:1.5;"><b>Solo rottura del motore</b>, organi esterni esclusi. 2 anni dalla consegna; attivabile solo fino a 50.000 km. Si paga oggi, alla consegna.</div>'
     +'<div style="font-size:11px;color:#94a3b8;margin-top:4px;">Al venditore: '+CV_GAR_MOTORE.provv+' \u20ac di provvigione.</div>'
     +(_garOk?'':('<div style="margin-top:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:8px;padding:8px 10px;font-size:12.5px;font-weight:700;">\u26a0 Auto con '+_kmAuto.toLocaleString('it-IT')+' km: oltre i '+CV_GAR_MOTORE.kmMax.toLocaleString('it-IT')+' km, la garanzia non si pu\u00f2 attivare.</div>'))
@@ -46199,9 +46826,11 @@ function cvVendNotificaMail(cv,p){
     /* La mail arriva sempre a Davide e ad Arianna, chiunque dei due abbia
        confermato: cosi' ognuno vede quello che ha fatto l'altro. In piu' va a
        chi ha confermato, se entra con un indirizzo diverso da questi. */
-    var dest=['amministrazione@europaautosrl.it','europaautobusiness@gmail.com','contabilita@europaautosrl.it'];
+    /* 06/12/2026 (Davide): non piu' anche europaautobusiness@gmail.com, arrivava doppia */
+    var dest=['amministrazione@europaautosrl.it','contabilita@europaautosrl.it'];
     var _chi=String(chi||'').toLowerCase().trim();
-    if(_chi && dest.indexOf(_chi)<0 && _chi!=='no.reply.europaauto@gmail.com') dest.push(_chi);
+    var _alias=(typeof EA_CONTABILITA!=='undefined'?EA_CONTABILITA:[]);   /* le caselle di Arianna: riceve gia' su contabilita@ */
+    if(_chi && dest.indexOf(_chi)<0 && _chi!=='no.reply.europaauto@gmail.com' && _chi!=='europaautobusiness@gmail.com' && _alias.indexOf(_chi)<0) dest.push(_chi);
     dest.forEach(function(d){
       try{ eaInviaMessaggio({ to:d, subject:ogg, html:html }); }catch(e){}
     });
@@ -50250,7 +50879,7 @@ function crmRenderAutomazioni(){
     ['\u2709\ufe0f','Mail del preventivo','Parte da sola all\u2019ora programmata, se non \u00e8 stata bloccata o inviata prima.'],
     ['\ud83d\udd27','Garanzia Motore: tagliando','11 mesi dopo la consegna: WhatsApp automatico dal numero aziendale (modello Meta \u201ctagliando_garanzia\u201d). Se Meta lo rifiuta, promemoria alla vendita con il testo pronto.'],
     ['\u2b50','Richiesta recensione','Dalla scheda consegnate, a mano, via WhatsApp o mail.'],
-    ['\uD83D\uDEE1\uFE0F','Estensione garanzia 24 mesi','Auto sotto i 50.000 km. 1) Delibera confermata (contratti nuovi): mail con l\u2019offerta, firma online con codice e bonifico; se l\u2019auto non \u00e8 consegnata la garanzia entra nel contratto, senza provvigione. 2) Alla consegna la propone Rudy (finestra di consegna). 3) 60 giorni prima della fine dei 12 mesi (anche contratti vecchi): finestra all\u2019apertura del gestionale, parte solo se approvi.'],
+    ['\uD83D\uDEE1\uFE0F','Estensione garanzia 24 mesi','Auto sotto i 50.000 km. 1) Delibera confermata (contratti nuovi): mail con l\u2019offerta, firma online con codice e bonifico; se l\u2019auto non \u00e8 consegnata la garanzia entra nel contratto, senza provvigione. 2) Alla consegna la propone Rudy (finestra di consegna). 3) 60 giorni prima della fine dei 12 mesi (anche contratti vecchi): per i clienti delle province di MI, MB, VA, CO, LC e BG la mail parte da sola e ricorda di prenotare il tagliando da noi; per gli altri te lo chiedo con una finestra all\u2019apertura del gestionale.'],
     ['\uD83D\uDD27','Promemoria tagliando per mail','Nel giorno scelto sulla scheda dell\u2019auto consegnata (riga \u201cTagliando\u201d) parte da solo la mail che ricorda di prenotare il tagliando.'],
     ['\ud83d\udcc5','Promemoria pipeline','Contatti nuovi, da ricontattare o trattative ferme: li vedi in Dashboard, calcolati sul tempo trascorso.'],
     ['\ud83c\udfac','Video dell\u2019auto col preventivo','Nella mail del preventivo (un\u2019ora dopo) c\u2019\u00e8 il riquadro \u201cEffettuiamo un video ad ogni veicolo \u2014 Guardalo ora!\u201d, se l\u2019auto ha il video in magazzino. Su WhatsApp il video non viene pi\u00f9 inviato.']
@@ -50261,6 +50890,24 @@ function crmRenderAutomazioni(){
   var att=(typeof notifAutomazioniAttive==='function')?notifAutomazioniAttive():[];
   h+='<div style="background:#fff;border:1px solid #e8ecf1;border-radius:16px;padding:18px;margin-bottom:14px;"><div style="font-weight:800;font-size:15px;margin-bottom:8px;">\u23f3 In attesa ('+att.length+')</div>'
     +(att.length?att.map(function(a){ return '<div style="display:flex;gap:8px;padding:7px 0;border-bottom:1px solid #f1f5f9;font-size:13px;"><span>'+a.icon+'</span><span>'+E(a.testo)+'</span></div>'; }).join(''):'<div style="font-size:13px;color:#94a3b8;">Niente in attesa.</div>')+'</div>';
+  if(typeof getCurrentRole==='function' && getCurrentRole()==='admin'){
+    h+='<div style="background:#fff;border:1px dashed #1a4fa0;border-radius:16px;padding:14px 18px;margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">'
+      +'<span style="flex:1;min-width:220px;font-size:13px;color:#0f172a;"><b>\uD83E\uDDEA Prova l\u2019offerta di garanzia</b><br><span style="color:#64748b;">Ti mando la mail vera a un tuo indirizzo, con una pratica di prova (DAVIDE TEST), per provare firma e bonifico dal telefono.</span></span>'
+      +'<button onclick="gxProva()" style="padding:9px 14px;border-radius:8px;border:none;background:#1a4fa0;color:#fff;font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;">Mandami la mail di prova</button></div>';
+  }
+  try{ h+=gxAnteprimaHtml(); }catch(e){ console.warn('gxAnteprimaHtml', e); }
+  var gxInc=[];
+  try{ (cvLoad()||[]).forEach(function(cv){ var g=cv&&cv.garExt; if(g && g.accettazione && !g.pagataTs && !cv.deleted) gxInc.push(cv); }); }catch(e){}
+  if(gxInc.length){
+    h+='<div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:18px;margin-bottom:14px;"><div style="font-weight:800;font-size:15px;margin-bottom:8px;">\uD83D\uDCB3 Estensioni di garanzia firmate: pagamento da confermare ('+gxInc.length+')</div>'
+      +'<div style="font-size:12px;color:#9a3412;margin-bottom:8px;">Auto gi\u00e0 consegnata: il pagamento sta negli interventi del cliente. Auto da consegnare: sta nei pagamenti del contratto. Con bonifico o POS, alla conferma partono le mail a te, ad Arianna e al cliente.</div>'
+      +gxInc.map(function(cv){ var g=cv.garExt, cons=cv.statoVendita==='consegnato';
+        return '<div style="display:flex;gap:10px;align-items:center;padding:7px 0;border-top:1px solid #fed7aa;font-size:13px;">'
+          +'<span style="flex:1;min-width:0;"><b>'+E(cvNomeCliente(cv.cliente||{})||'')+'</b> \u00b7 '+E(gxAuto(cv))+' \u00b7 '+fcEu(g.accettazione.prezzo)+' \u20ac \u00b7 firmata il '+gxDd(g.accettazione.ts)+'<br><span style="color:#64748b;font-size:12px;">'+(cons?'intervento nella scheda cliente':'pagamento sul contratto')+'</span></span>'
+          +(cons?('<button onclick="gxConfermaPag(\''+cv.id+'\')" style="padding:6px 12px;border-radius:7px;border:none;background:#16a34a;color:#fff;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;">Conferma pagamento</button>')
+                :('<button onclick="try{cvVendDettagli(\''+cv.id+'\')}catch(e){}" style="padding:6px 12px;border-radius:7px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-family:inherit;font-weight:700;font-size:12px;cursor:pointer;">Apri il contratto</button>'))
+          +'</div>'; }).join('')+'</div>';
+  }
   var gxDa=[];
   try{ (cvLoad()||[]).forEach(function(cv){ var g=cv&&cv.garExt; if(g && g.scadenza && g.scadenza.chiestaTs && !g.scadenza.decisa && !g.pagataTs && String(cv.garanziaMesi||'')!=='24') gxDa.push(cv); }); }catch(e){}
   if(gxDa.length){
@@ -50294,7 +50941,7 @@ function crmRenderAutomazioni(){
     });
   }catch(e){}
   log.sort(function(a,b){ return (b.ts||0)-(a.ts||0); });
-  var nomi={ gar_ext_delibera:'Offerta garanzia 24 mesi (dopo delibera)', gar_ext_scadenza:'Offerta garanzia 24 mesi (prima della scadenza)', mail_tagliando:'Promemoria tagliando (mail)', garanzia_tagliando:'Garanzia Motore \u2014 tagliando', wa_preventivo:'WhatsApp preventivo', mail_preventivo:'Mail preventivo', recensione:'Richiesta recensione' };
+  var nomi={ gar_ext_delibera:'Offerta garanzia 24 mesi (dopo delibera)', gar_ext_scadenza:'Offerta garanzia 24 mesi (prima della scadenza)', gar_ext_firma:'Estensione garanzia firmata online', gar_ext_iv:'Estensione garanzia: intervento aperto', gar_ext_pagata:'Estensione garanzia: pagamento confermato', mail_tagliando:'Promemoria tagliando (mail)', garanzia_tagliando:'Garanzia Motore \u2014 tagliando', wa_preventivo:'WhatsApp preventivo', mail_preventivo:'Mail preventivo', recensione:'Richiesta recensione' };
   h+='<div style="background:#fff;border:1px solid #e8ecf1;border-radius:16px;padding:18px;"><div style="font-weight:800;font-size:15px;margin-bottom:8px;">\ud83d\udce4 Invii ('+log.length+')</div>';
   if(!log.length) h+='<div style="font-size:13px;color:#94a3b8;">Ancora nessun invio registrato.</div>';
   log.slice(0,80).forEach(function(v){
