@@ -13475,7 +13475,7 @@ function f24SupaLoad(){
     /* quelli creati qui e mai arrivati online si rimandano */
     var online={}; (res.data||[]).forEach(function(r){ online[r.id]=1; });
     _f24=_f24.filter(function(m){ return m && m.id!=='cfg_codici' && m.tipo!=='codici' && m.tipo!=='ce'; });
-    ceLoad().forEach(function(c){ if(!online[c.id]) f24Supa(c); });
+    ceLoad().forEach(function(c){ if(!online[c.id] && (c.updatedAt||0)>ceCancTs()) f24Supa(c); });
     _f24.forEach(function(m){ if(!online[m.id]) f24Supa(m); });
     f24SaveLocal(); f24Render();
   });
@@ -13496,7 +13496,7 @@ function f24Supa(m){
 var _ceMese=null;
 function ceLoad(){ try{ var l=JSON.parse(localStorage.getItem('ea_ce')||'[]'); return Array.isArray(l)?l:[]; }catch(e){ return []; } }
 function ceSave(l){ try{ localStorage.setItem('ea_ce', JSON.stringify(l||[])); }catch(e){} }
-function ceUnisci(d){ var l=ceLoad(), i=l.findIndex(function(x){ return x.id===d.id; }); if(i<0) l.push(d); else if((d.updatedAt||0)>=(l[i].updatedAt||0)) l[i]=d; ceSave(l); }
+function ceUnisci(d){ if((d.updatedAt||0)<=ceCancTs()) return; var l=ceLoad(), i=l.findIndex(function(x){ return x.id===d.id; }); if(i<0) l.push(d); else if((d.updatedAt||0)>=(l[i].updatedAt||0)) l[i]=d; ceSave(l); }
 function ceAdmin(){ return (typeof getCurrentRole==='function' && getCurrentRole()==='admin'); }
 function ceMeseNome(m){ var q=String(m||'').split('-'); return q.length===2?(F24_MESI[+q[1]-1]+' '+q[0]):m; }
 function ceMesePrec(){ var d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-1); return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2); }
@@ -13504,10 +13504,19 @@ function ceRender(){
   var E=f24E, adm=ceAdmin(), mese=_ceMese||ceMesePrec();
   var l=ceLoad().filter(function(x){ return x && !x.deleted; }).sort(function(a,b){ return String(b.mese).localeCompare(String(a.mese)); });
   var tabs='<div style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap;">'
-    +[['versamenti','Versamenti'],['mesi','Per mese'],['codici','Per codice tributo'],['ce','\uD83D\uDCCA Conto economico']].map(function(t){ var on=(_f24Tab===t[0]); return '<button onclick="_f24Tab=\''+t[0]+'\';f24Render()" style="padding:8px 14px;border-radius:999px;border:1px solid '+(on?'#1a4fa0':'#cbd5e1')+';background:'+(on?'#1a4fa0':'#fff')+';color:'+(on?'#fff':'#334155')+';font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;">'+t[1]+'</button>'; }).join('')+'</div>';
+    +ceTabs().map(function(t){ var on=(_f24Tab===t[0]); return '<button onclick="_f24Tab=\''+t[0]+'\';f24Render()" style="padding:8px 14px;border-radius:999px;border:1px solid '+(on?'#1a4fa0':'#cbd5e1')+';background:'+(on?'#1a4fa0':'#fff')+';color:'+(on?'#fff':'#334155')+';font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;">'+t[1]+'</button>'; }).join('')+'</div>';
+  l=l.filter(function(x){ return x.kind!=='sp' && x.id!=='ce_sp'; });
   var gia=l.filter(function(x){ return x.mese===mese; })[0];
+  var sub=adm?('<div style="display:flex;gap:6px;margin:0 0 12px;">'+[['analisi','\uD83D\uDCC8 Analisi'],['file','\uD83D\uDCC4 Caricamenti']].map(function(t){ var on=_ceVista===t[0]; return '<button onclick="_ceVista=\''+t[0]+'\';f24Render()" style="padding:7px 13px;border-radius:999px;border:1px solid '+(on?'#0f172a':'#cbd5e1')+';background:'+(on?'#0f172a':'#fff')+';color:'+(on?'#fff':'#334155')+';font-family:inherit;font-weight:800;font-size:12.5px;cursor:pointer;">'+t[1]+'</button>'; }).join('')
+    +'<span style="flex:1;"></span>'
+    +'<button onclick="ceOscuraCambia()" title="Sfoca o mostra i numeri su questo schermo" style="padding:7px 12px;border-radius:999px;border:1px solid #cbd5e1;background:'+(ceOscura()?'#fef3c7':'#fff')+';color:#334155;font-family:inherit;font-weight:700;font-size:12.5px;cursor:pointer;">'+(ceOscura()?'\uD83D\uDC41\uFE0F Mostra i numeri':'\uD83D\uDE48 Oscura i numeri')+'</button>'
+    +'<button onclick="ceEliminaTutto()" title="Scarica una copia e cancella tutto il conto economico" style="padding:7px 12px;border-radius:999px;border:1px solid #fecaca;background:#fff;color:#dc2626;font-family:inherit;font-weight:700;font-size:12.5px;cursor:pointer;">\uD83D\uDDD1\uFE0F Elimina tutto</button>'
+    +'<button onclick="ceNascondi(true)" title="Fa sparire tutta la parte del conto economico per tutti" style="padding:7px 12px;border-radius:999px;border:1px solid #fecaca;background:#fff;color:#dc2626;font-family:inherit;font-weight:700;font-size:12.5px;cursor:pointer;">\uD83D\uDEAB Nascondi tutto</button>'
+    +'</div>'):'';
+  if(adm && _ceVista==='analisi') return '<div style="max-width:1000px;margin:0 auto;"><div style="font-size:20px;font-weight:900;margin-bottom:12px;">\uD83D\uDCCA Conto economico</div>'+tabs+sub
+      +'<div id="ce-analisi" style="'+(ceOscura()?'filter:blur(9px);pointer-events:none;user-select:none;':'')+'">'+ceAnalisiHtml()+'</div></div>';
   var h='<div style="max-width:1000px;margin:0 auto;">'
-    +'<div style="font-size:20px;font-weight:900;margin-bottom:12px;">\uD83D\uDCCA Conto economico</div>'+tabs
+    +'<div style="font-size:20px;font-weight:900;margin-bottom:12px;">\uD83D\uDCCA Conto economico</div>'+tabs+sub
     +'<div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:16px;margin-bottom:14px;">'
       +'<div style="font-weight:800;font-size:15px;margin-bottom:4px;">Carica il conto economico del mese</div>'
       +'<div style="font-size:12.5px;color:#64748b;margin-bottom:12px;">PDF, Excel o foto. '+(adm?'':'Dopo il caricamento l\u2019analisi la fa l\u2019amministrazione.')+'</div>'
@@ -13526,31 +13535,450 @@ function ceRender(){
         +'<span style="min-width:130px;font-weight:800;">'+E(ceMeseNome(x.mese))+'</span>'
         +'<span style="flex:1;min-width:180px;color:#475569;">'+(f.url?('<a href="'+E(f.url)+'" target="_blank" rel="noopener" style="color:#1a4fa0;font-weight:700;">'+E(f.nome||'file')+'</a>'):E(f.nome||''))
           +'<br><span style="font-size:11.5px;color:#94a3b8;">caricato il '+new Date(x.caricatoTs).toLocaleDateString('it-IT')+(x.caricatoDa?(' da '+E(x.caricatoDa)):'')+((x.versioni||[]).length?(' \u00b7 '+x.versioni.length+' versione/i precedenti'):'')+'</span></span>'
-        +(adm?('<span style="font-size:12px;font-weight:700;color:'+(x.analisi?'#166534':'#94a3b8')+';">'+(x.analisi?'\u2705 analizzato':'analisi: in preparazione')+'</span>'):'')
+        +(adm?('<span style="font-size:12px;font-weight:700;color:'+(x.analisi?'#166534':'#94a3b8')+';">'+(x.dati?('\u2705 letto: '+(x.dati.da||'').split('-').reverse().join('/')+' \u2013 '+(x.dati.a||'').split('-').reverse().join('/')+(x.dati.a&&x.dati.a.slice(5,7)!=='12'||x.rimFin!=null?(x.rimFin!=null?' \u00b7 rimanenze inserite':' \u00b7 <span style="color:#b45309;">mancano le rimanenze</span>'):'')):'numeri non letti (serve il PDF del gestionale)')+'</span>'):'')
         +'</div>';
     }).join(''):'<div style="padding:22px;text-align:center;color:#94a3b8;font-size:13px;">Nessun conto economico caricato.</div>')
     +'</div>';
-  if(adm) h+='<div style="margin-top:12px;font-size:12px;color:#64748b;">Solo tu vedi la colonna dell\u2019analisi. L\u2019analisi mensile (con confronto sui mesi precedenti e AI) arriva appena definiamo il modello sul vostro conto economico.</div>';
+  if(adm) h+='<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;"><button onclick="ceCopiaScarica()" style="padding:7px 12px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-family:inherit;font-weight:700;font-size:12.5px;cursor:pointer;">\u2B07\uFE0F Scarica una copia</button><label style="padding:7px 12px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-weight:700;font-size:12.5px;cursor:pointer;">\u21A9\uFE0F Ripristina da copia<input type="file" accept=".json,application/json" onchange="ceRipristinaCopia(this)" style="display:none;"></label></div>';
+  if(adm) h+='<div style="margin-top:12px;font-size:12px;color:#64748b;">Solo tu vedi l\u2019analisi. Il mese lo prendo dalla data del PDF (\u00abA data contabile\u00bb).</div>';
   return h+'</div>';
 }
 function ceCarica(input){
   var f=input&&input.files&&input.files[0]; if(input) input.value=''; if(!f) return;
   var st=document.getElementById('ce-stato'), stato=function(t,c){ if(st){ st.style.color=c||'#1a4fa0'; st.innerHTML=t; } };
   if(f.size>25*1024*1024){ stato('\u26a0 File troppo grande (massimo 25 MB).','#dc2626'); return; }
-  var mese=_ceMese||ceMesePrec();
-  stato('\u23f3 Carico '+f24E(f.name)+'\u2026');
-  eaR2Upload(f, 'conto-economico', mese+'_'+Date.now()+'_'+String(f.name).replace(/[^\w.\-]+/g,'_')).then(function(url){
+  var mese=_ceMese||ceMesePrec(), dati=null;
+  stato('\u23f3 Leggo '+f24E(f.name)+'\u2026');
+  var leggi=(/pdf$/i.test(f.type)||/\.pdf$/i.test(f.name))?f.arrayBuffer().then(ceLeggiPdf).catch(function(){ return null; }):Promise.resolve(null);
+  leggi.then(function(d){ dati=d; if(d && d.a) mese=d.a.slice(0,7);
+    stato('\u23f3 Carico '+f24E(f.name)+(d?(' ('+f24E(ceMeseNome(mese).toLowerCase())+')'):'')+'\u2026');
+    return eaR2Upload(f, 'conto-economico', mese+'_'+Date.now()+'_'+String(f.name).replace(/[^\w.\-]+/g,'_')); }).then(function(url){
     if(!url) throw new Error('caricamento non riuscito');
     var id='ce_'+mese, l=ceLoad(), i=l.findIndex(function(x){ return x.id===id; }), chi=((typeof _currentUserEmail!=='undefined'&&_currentUserEmail)||'');
     var rec=(i>=0)?l[i]:{ id:id, tipo:'ce', mese:mese, versioni:[] };
     if(rec.file && rec.file.url) rec.versioni=(rec.versioni||[]).concat([{ file:rec.file, caricatoDa:rec.caricatoDa, caricatoTs:rec.caricatoTs }]).slice(-10);
     rec.file={ url:url, nome:f.name, tipo:f.type||'', dim:f.size };
-    rec.caricatoDa=chi; rec.caricatoTs=Date.now(); rec.analisi=null; rec.updatedAt=Date.now(); rec.deleted=false;
+    rec.caricatoDa=chi; rec.caricatoTs=Date.now(); rec.analisi=null; rec.dati=dati||null; rec.updatedAt=Date.now(); rec.deleted=false;
     if(i>=0) l[i]=rec; else l.push(rec); ceSave(l); f24Supa(rec);
     try{ notifPush('\uD83D\uDCCA Caricato il conto economico di '+ceMeseNome(mese).toLowerCase()+(chi?(' ('+chi+')'):''), '\uD83D\uDCCA', { tipo:'ce', refId:id, ruoli:['admin'] }); }catch(e){}
     f24Render();
-    setTimeout(function(){ var s2=document.getElementById('ce-stato'); if(s2){ s2.style.color='#166534'; s2.innerHTML='\u2705 Conto economico di '+f24E(ceMeseNome(mese).toLowerCase())+' caricato.'; } }, 50);
+    setTimeout(function(){ var s2=document.getElementById('ce-stato'); if(s2){ s2.style.color='#166534'; s2.innerHTML='\u2705 Conto economico di '+f24E(ceMeseNome(mese).toLowerCase())+' caricato'+(dati?(dati.quadra?' e letto: i totali quadrano.':' e letto, ma i totali non quadrano: controlla il PDF.'):' (numeri non letti: per l\u2019analisi serve il PDF \u00abSituazione di reddito\u00bb).'); } }, 50);
   }).catch(function(e){ stato('\u26a0 Non caricato: '+f24E((e&&e.message)||e)+'. Riprova.','#dc2626'); });
+}
+/* ===== ANALISI DEL CONTO ECONOMICO (07/12/2026, Davide) =====
+   Il PDF "Situazione di reddito" del gestionale contabile si legge da solo
+   (pdf.js, nessun costo): voci, periodo, totali. E' sempre progressivo dal
+   1 gennaio. Le rimanenze finali le inserisce Davide mese per mese: senza,
+   la stampa mostra una "perdita" che in realta' non c'e'.
+   Utile = ricavi + rimanenze finali - costi.
+   Riclassificato a margini: valore della produzione -> costo del venduto
+   -> margine lordo -> personale e struttura -> EBITDA -> EBIT -> finanziari
+   e straordinari -> imposte -> utile.
+   Indici di bilancio (ROI, ROE, ROA, leva, PFN/EBITDA...) con i dati di stato
+   patrimoniale che Davide inserisce per anno (record id 'ce_sp').
+   Solo l'amministratore vede l'analisi; Arianna carica e basta. */
+var _ceVista='analisi', _ceSel=null;
+function ceNum(s){ return parseFloat(String(s).replace(/\./g,'').replace(',','.'))||0; }
+function ceIn(v){ if(v==null||v==='') return ''; var n=Number(v); if(!isFinite(n)) return ''; var p=Math.abs(n).toFixed(2).split('.'); return (n<0?'-':'')+p[0].replace(/\B(?=(\d{3})+(?!\d))/g,'.')+','+p[1]; }
+function ceEu0(v){ var n=Math.round(Number(v)||0), neg=n<0; return (neg?'−':'')+String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g,'.')+' €'; }
+function cePc(v,d){ if(v==null||!isFinite(v)) return '—'; return (v*100).toFixed(d==null?1:d).replace('.',',')+'%'; }
+function ceIso(d){ var q=String(d||'').split('-'); return q.length===3?(q[2]+'-'+q[1]+'-'+q[0]):''; }
+/* legge il testo del PDF con le posizioni: colonna costi a sinistra, ricavi a destra */
+async function ceLeggiPdf(buf){
+  await caricaPdfJs();
+  var pdf=await pdfjsLib.getDocument({data:new Uint8Array(buf)}).promise, righe=[];
+  for(var p=1;p<=pdf.numPages;p++){
+    var pg=await pdf.getPage(p), ct=await pg.getTextContent(), mid=(pg.view[2]||595)/2, rows={};
+    ct.items.forEach(function(i){ var y=Math.round(i.transform[5]); (rows[y]=rows[y]||[]).push({ x:i.transform[4], s:i.str }); });
+    Object.keys(rows).map(Number).sort(function(a,b){ return b-a; }).forEach(function(y){
+      var it=rows[y].sort(function(a,b){ return a.x-b.x; });
+      var j=function(f){ return it.filter(f).map(function(i){ return i.s; }).join(' ').replace(/\s+/g,' ').trim(); };
+      righe.push({ L:j(function(i){ return i.x<mid; }), R:j(function(i){ return i.x>=mid; }) });
+    });
+  }
+  return ceParse(righe);
+}
+function ceParse(righe){
+  var out={ voci:[], da:'', a:'', totCosti:null, totRicavi:null, ditta:'' }, stop=false;
+  var re=/(\d{2}(?:\.\d{1,3}){0,2})\s+(.+?)\s+(-?\d{1,3}(?:\.\d{3})*,\d{2})(?=\s|$)/g;
+  righe.forEach(function(r){
+    var tutto=r.L+' '+r.R, m;
+    if(!out.da && (m=/Da data contabile\s+(\d{2}-\d{2}-\d{4})/.exec(tutto))) out.da=ceIso(m[1]);
+    if(!out.a && (m=/A data contabile\s+(\d{2}-\d{2}-\d{4})/.exec(tutto))) out.a=ceIso(m[1]);
+    if(!out.ditta && (m=/^\d+\s+(.+S\.R\.L\.|.+S\.P\.A\.|.+S\.N\.C\.|.+S\.A\.S\.)/i.exec(r.L))) out.ditta=m[1].trim();
+    if(/COSTI INDEDUCIBILI\s*:/.test(tutto)) stop=true;   /* la riga 'MULTE/SANZ/COSTI INDEDUCIBILI' e' una voce normale */
+    if(out.totCosti==null && (m=/T O T A L E C O S T I ==\s*([\d.]+,\d{2})/.exec(tutto))) out.totCosti=ceNum(m[1]);
+    if(out.totRicavi==null && (m=/T O T A L E R I C A V I ==\s*([\d.]+,\d{2})/.exec(tutto))) out.totRicavi=ceNum(m[1]);
+    if(stop || /T O T A L E|PERDITA|UTILE D|PAREGGIO/.test(tutto)) return;
+    /* riga intera: costi e ricavi stanno sulla stessa riga, uno dopo l'altro */
+    re.lastIndex=0; var x; while((x=re.exec(tutto))) out.voci.push({ c:x[1], d:x[2].trim(), v:ceNum(x[3]) });
+  });
+  if(!out.voci.length || !out.a) return null;
+  /* controllo: la somma delle voci di primo livello deve dare i totali stampati */
+  var s=function(pre){ return out.voci.filter(function(v){ return v.c.indexOf('.')<0 && v.c.indexOf(pre)===0; }).reduce(function(a,v){ return a+v.v; },0); };
+  var f=function(pre){ return ceFoglie(out).filter(function(v){ return v.c.indexOf(pre)===0; }).reduce(function(a,v){ return a+v.v; },0); };
+  out.quadra = (out.totCosti==null || (Math.abs(s('7')-out.totCosti)<1 && Math.abs(f('7')-out.totCosti)<1)) && (out.totRicavi==null || (Math.abs(s('8')-out.totRicavi)<1 && Math.abs(f('8')-out.totRicavi)<1));
+  return out;
+}
+function ceMesi(d){ if(!d||!d.da||!d.a) return 12; var a=d.da.split('-'), b=d.a.split('-'); return Math.max(1,(+b[0]-+a[0])*12+(+b[1]-+a[1])+1); }
+function ceFoglie(d){ /* voci di dettaglio: tre livelli, oppure un secondo livello senza figli */
+  var vs=d.voci||[];
+  return vs.filter(function(v){ var l=v.c.split('.').length; if(l===3) return true; if(l===2) return !vs.some(function(w){ return w.c.indexOf(v.c+'.')===0; }); if(l===1) return !vs.some(function(w){ return w.c.indexOf(v.c+'.')===0; }); return false; });
+}
+/* in quale riga del riclassificato va una voce */
+function ceGruppo(v){
+  var c=v.c, d=String(v.d||'').toUpperCase(), p2=c.split('.').slice(0,2).join('.');
+  if(c.indexOf('71')===0) return 'rimIni';
+  if(c.indexOf('80')===0){
+    if(p2==='80.85') return 'rFin';
+    if(p2==='80.87' || /SOPRAVV|RISARC|ABBUON|PLUSVAL/.test(d)) return 'rAltri';
+    if(p2==='80.82') return 'rServizi';
+    return 'rVendite';
+  }
+  if(/AMMORT/.test(d)) return 'amm';
+  if(p2==='72.93' && /IRES|IRAP|IMPOSTE SUL REDD/.test(d)) return 'imposte';
+  if(p2==='72.72'||p2==='72.73'||p2==='72.74'||p2==='72.75') return 'cv';
+  if(p2==='72.81') return 'pers';
+  if(p2==='72.88') return 'fin';
+  if(p2==='72.94' || /SOPRAVV|MINUSVAL/.test(d)) return 'straord';
+  return 'strutt';
+}
+var CE_STRUTT_NOMI={ '72.77':'Utenze', '72.79':'Automezzi', '72.80':'Autovetture aziendali', '72.83':'Spese commerciali', '72.84':'Consulenze', '72.85':'Affitti e canoni', '72.86':'Spese amministrative', '72.87':'Spese generali', '72.93':'Tasse e tributi (no imposte sul reddito)' };
+function ceRicl(rec){
+  var d=rec&&rec.dati; if(!d) return null;
+  var g={ rimIni:0, rVendite:0, rServizi:0, rAltri:0, rFin:0, cv:0, pers:0, strutt:0, amm:0, fin:0, straord:0, imposte:0 };
+  ceFoglie(d).forEach(function(v){ g[ceGruppo(v)]+=v.v; });
+  var rimFin=ceRimFin(rec), n=ceMesi(d);
+  var r={ mesi:n, da:d.da, a:d.a, rimIni:g.rimIni, rimFin:rimFin, haRim:rimFin!=null, acquisti:g.cv,
+    vendite:g.rVendite, servizi:g.rServizi, altriRic:g.rAltri, finAtt:g.rFin, pers:g.pers, strutt:g.strutt, amm:g.amm, finPass:g.fin, straord:g.straord, imposte:g.imposte };
+  r.valProd=r.vendite+r.servizi+r.altriRic;
+  r.cv=r.rimIni+r.acquisti-(rimFin||0);
+  r.ml=r.valProd-r.cv;
+  r.ebitda=r.ml-r.pers-r.strutt;
+  r.ebit=r.ebitda-r.amm;
+  r.ante=r.ebit+r.finAtt-r.finPass-r.straord;
+  r.utile=r.ante-r.imposte;
+  r.stampato=(d.totRicavi||0)-(d.totCosti||0);   /* la "perdita" della stampa */
+  return r;
+}
+/* rimanenze finali: quelle inserite; per dicembre, se manca, le iniziali dell'anno dopo */
+function ceRimFin(rec){
+  if(rec.rimFin!=null && rec.rimFin!=='') return +rec.rimFin;
+  var a=rec.dati&&rec.dati.a; if(a && a.slice(5,7)==='12'){
+    var y=+a.slice(0,4)+1, nx=ceLoad().filter(function(x){ return x.dati && String(x.dati.da||'').slice(0,4)===String(y) && !x.deleted; })[0];
+    if(nx){ var rr=0; (nx.dati.voci||[]).forEach(function(v){ if(v.c==='71') rr=v.v; }); if(rr) return rr; }
+  }
+  return null;
+}
+function ceScala(r,k){ var o={}; Object.keys(r).forEach(function(x){ o[x]=(typeof r[x]==='number' && ['mesi','rimIni','rimFin'].indexOf(x)<0)?r[x]*k:r[x]; }); o.cv=r.cv*k; o.rimIni=null; o.rimFin=null; return o; }
+/* stesso periodo dell'anno prima: il mese esatto se c'e', altrimenti l'anno intero in proporzione */
+function cePrec(rec){
+  var a=rec.dati.a, n=ceMesi(rec.dati), mm=a.slice(5,7), y=+a.slice(0,4)-1;
+  var l=ceLoad().filter(function(x){ return x.dati && !x.deleted && x.mese; });
+  var es=l.filter(function(x){ return x.mese===y+'-'+mm; })[0];
+  if(es){ var r=ceRicl(es); return { r:r, rec:es, stima:false, nome:ceMeseNome(es.mese) }; }
+  var an=l.filter(function(x){ return x.mese===y+'-12'; })[0];
+  if(an && n<12){ var r2=ceRicl(an); return { r:ceScala(r2,n/12), rec:an, stima:true, k:n/12, nome:'gen–'+F24_MESI[+mm-1].slice(0,3).toLowerCase()+' '+y } }
+  return null;
+}
+function ceSp(){ var x=ceLoad().filter(function(r){ return r.id==='ce_sp'; })[0]; return (x&&x.anni)||{}; }
+function ceSpSalva(anno, campo, val){
+  var l=ceLoad(), i=l.findIndex(function(r){ return r.id==='ce_sp'; }), rec=i>=0?l[i]:{ id:'ce_sp', tipo:'ce', kind:'sp', anni:{} };
+  rec.anni=rec.anni||{}; rec.anni[anno]=rec.anni[anno]||{};
+  var n=String(val).trim()===''?null:ceNum(String(val).replace(/[^\d.,\-]/g,''));
+  rec.anni[anno][campo]=n; rec.updatedAt=Date.now();
+  if(i>=0) l[i]=rec; else l.push(rec); ceSave(l); f24Supa(rec); f24Render();
+}
+function ceRimSalva(id, val){
+  var l=ceLoad(), i=l.findIndex(function(r){ return r.id===id; }); if(i<0) return;
+  var s=String(val).trim(); l[i].rimFin = s===''?null:ceNum(s.replace(/[^\d.,\-]/g,''));
+  l[i].rimFinTs=Date.now(); l[i].updatedAt=Date.now(); ceSave(l); f24Supa(l[i]); f24Render();
+}
+/* ---------- grafici (SVG fatti a mano: nessuna libreria) ---------- */
+function ceCascata(r){
+  var passi=[['Ricavi',r.valProd,'t'],['Costo del venduto',-r.cv],['Personale',-r.pers],['Struttura',-r.strutt]];
+  if(r.amm) passi.push(['Ammortamenti',-r.amm]);
+  passi.push(['Finanziari e straord.', r.finAtt-r.finPass-r.straord]);
+  if(r.imposte) passi.push(['Imposte',-r.imposte]);
+  passi.push(['Utile',r.utile,'t']);
+  var W=920,H=300,pl=10,pb=58,pt=26,bw=(W-pl*2)/passi.length, mx=Math.max(r.valProd,1), y=function(v){ return pt+(H-pt-pb)*(1-v/mx); };
+  var acc=0, s='';
+  passi.forEach(function(p,i){
+    var x=pl+i*bw+bw*0.16, w=bw*0.68, a, b, col;
+    if(p[2]==='t'){ a=0; b=p[1]; acc=p[1]; col=p[1]>=0?'#1a4fa0':'#dc2626'; if(p[0]==='Utile') col=p[1]>=0?'#16a34a':'#dc2626'; }
+    else { a=acc; b=acc+p[1]; acc=b; col=p[1]>=0?'#86efac':'#fca5a5'; }
+    var y1=y(Math.max(a,b)), y2=y(Math.min(a,b));
+    s+='<rect x="'+x.toFixed(1)+'" y="'+y1.toFixed(1)+'" width="'+w.toFixed(1)+'" height="'+Math.max(1,y2-y1).toFixed(1)+'" rx="4" fill="'+col+'"/>';
+    s+='<text x="'+(x+w/2).toFixed(1)+'" y="'+(y1-6).toFixed(1)+'" text-anchor="middle" font-size="12" font-weight="800" fill="#0f172a">'+(p[2]==='t'?'':(p[1]>=0?'+':'−'))+ceK(Math.abs(p[1]))+'</text>';
+    s+='<text x="'+(x+w/2).toFixed(1)+'" y="'+(H-pb+18)+'" text-anchor="middle" font-size="11.5" fill="#475569">'+f24E(p[0])+'</text>';
+    s+='<text x="'+(x+w/2).toFixed(1)+'" y="'+(H-pb+33)+'" text-anchor="middle" font-size="10.5" fill="#94a3b8">'+(p[0]==='Ricavi'?'100%':cePc(Math.abs(p[1])/mx,1))+'</text>';
+  });
+  s+='<line x1="0" x2="'+W+'" y1="'+y(0).toFixed(1)+'" y2="'+y(0).toFixed(1)+'" stroke="#cbd5e1"/>';
+  return '<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;height:auto;display:block;font-family:inherit;">'+s+'</svg>';
+}
+function ceK(v){ v=Math.abs(v); return v>=1e6?((v/1e6).toFixed(2).replace('.',',')+' mln'):v>=1e3?(Math.round(v/1e3)+' mila'):Math.round(v)+' €'; }
+/* barre orizzontali: [{nome, v, p}] con v=adesso e p=anno prima (stessa unita') */
+function ceBarre(righe, opz){
+  opz=opz||{}; var mx=Math.max.apply(null, righe.map(function(r){ return Math.max(Math.abs(r.v||0),Math.abs(r.p||0)); }).concat([1]));
+  return righe.map(function(r){
+    var dv=(r.p!=null && r.p!==0)?((r.v-r.p)/Math.abs(r.p)):null, su=(opz.costo? (dv>0.05):(dv<-0.05)), giu=(opz.costo?(dv<-0.05):(dv>0.05));
+    return '<div style="display:grid;grid-template-columns:minmax(150px,240px) 1fr 108px 70px;gap:10px;align-items:center;padding:5px 0;font-size:12.5px;">'
+      +'<div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="'+f24E(r.nome)+'">'+f24E(r.nome)+'</div>'
+      +'<div><div style="height:11px;border-radius:3px;background:'+(opz.col||'#1a4fa0')+';width:'+(Math.abs(r.v||0)/mx*100).toFixed(1)+'%;"></div>'
+        +(r.p!=null?'<div style="height:6px;border-radius:3px;background:#cbd5e1;margin-top:3px;width:'+(Math.abs(r.p)/mx*100).toFixed(1)+'%;"></div>':'')+'</div>'
+      +'<div style="text-align:right;font-weight:800;">'+ceEu0(r.v)+'</div>'
+      +'<div style="text-align:right;font-weight:800;color:'+(dv==null?'#94a3b8':su?'#dc2626':giu?'#16a34a':'#64748b')+';">'+(dv==null?(r.p===0&&r.v?'nuova':'—'):((dv>0?'+':'')+Math.round(dv*100)+'%'))+'</div>'
+      +'</div>';
+  }).join('');
+}
+function ceTrend(recs){
+  /* valori del singolo mese = progressivo meno il mese prima */
+  var pts=[];
+  recs.forEach(function(x,i){ var r=ceRicl(x), pr=i?ceRicl(recs[i-1]):null; if(!r) return;
+    var m={ mese:x.mese, ricavi:r.valProd-(pr?pr.valProd:0), ml:(r.haRim&&(!pr||pr.haRim))?(r.ml-(pr?pr.ml:0)):null, utile:(r.haRim&&(!pr||pr.haRim))?(r.utile-(pr?pr.utile:0)):null };
+    if(pr && ceMesi(x.dati)-ceMesi(recs[i-1].dati)>1) m.piuMesi=ceMesi(x.dati)-ceMesi(recs[i-1].dati);
+    pts.push(m); });
+  if(pts.length<2) return '';
+  var W=920,H=240,pb=40,pt=18,bw=(W-20)/pts.length, mx=Math.max.apply(null, pts.map(function(p){ return Math.max(p.ricavi, Math.abs(p.utile||0)); }).concat([1])), mn=Math.min(0, Math.min.apply(null, pts.map(function(p){ return p.utile||0; })));
+  var y=function(v){ return pt+(H-pt-pb)*(mx-v)/(mx-mn); }, s='';
+  pts.forEach(function(p,i){ var x=10+i*bw;
+    s+='<rect x="'+(x+bw*0.12).toFixed(1)+'" y="'+y(p.ricavi).toFixed(1)+'" width="'+(bw*0.36).toFixed(1)+'" height="'+Math.max(1,y(0)-y(p.ricavi)).toFixed(1)+'" rx="3" fill="#1a4fa0"/>';
+    if(p.utile!=null){ var a=y(Math.max(0,p.utile)), b=y(Math.min(0,p.utile)); s+='<rect x="'+(x+bw*0.52).toFixed(1)+'" y="'+a.toFixed(1)+'" width="'+(bw*0.36).toFixed(1)+'" height="'+Math.max(1,b-a).toFixed(1)+'" rx="3" fill="'+(p.utile>=0?'#16a34a':'#dc2626')+'"/>'; }
+    s+='<text x="'+(x+bw/2).toFixed(1)+'" y="'+(H-pb+16)+'" text-anchor="middle" font-size="11.5" fill="#475569">'+F24_MESI[+p.mese.slice(5,7)-1].slice(0,3)+(p.piuMesi?(' ('+p.piuMesi+' mesi)'):'')+'</text>';
+  });
+  s+='<line x1="0" x2="'+W+'" y1="'+y(0).toFixed(1)+'" y2="'+y(0).toFixed(1)+'" stroke="#cbd5e1"/>';
+  return '<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;height:auto;display:block;font-family:inherit;">'+s+'</svg>'
+    +'<div style="display:flex;gap:16px;font-size:12px;color:#475569;margin-top:4px;"><span><b style="display:inline-block;width:10px;height:10px;background:#1a4fa0;border-radius:2px;"></b> ricavi del mese</span><span><b style="display:inline-block;width:10px;height:10px;background:#16a34a;border-radius:2px;"></b> utile del mese (servono le rimanenze di ogni mese)</span></div>';
+}
+/* ---------- la pagina dell'analisi ---------- */
+function ceAnalisiHtml(){
+  var E=f24E, recs=ceLoad().filter(function(x){ return x && !x.deleted && x.dati && x.mese; }).sort(function(a,b){ return String(b.mese).localeCompare(String(a.mese)); });
+  if(!recs.length) return '<div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:22px;color:#64748b;font-size:13.5px;">Carica un conto economico in PDF (la stampa «Situazione di reddito» del gestionale): i numeri li leggo da solo e qui trovi l’analisi.</div>';
+  var rec=recs.filter(function(x){ return x.id===_ceSel; })[0]||recs[0], r=ceRicl(rec), pv=cePrec(rec), p=pv&&pv.r, pOk=!!(p&&p.haRim), n=r.mesi, anno=rec.mese.slice(0,4), k12=12/n;
+  var box=function(t,c){ return '<div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:16px 18px;margin-bottom:14px;">'+(t?'<div style="font-weight:800;font-size:15px;margin-bottom:10px;">'+t+'</div>':'')+c+'</div>'; };
+  var h='';
+  /* periodo + rimanenze */
+  h+='<div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:14px;">'
+    +'<label style="font-size:12px;font-weight:700;color:#64748b;">Periodo<select onchange="_ceSel=this.value;f24Render()" style="display:block;margin-top:3px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;font-size:14px;font-weight:700;">'
+      +recs.map(function(x){ return '<option value="'+E(x.id)+'"'+(x.id===rec.id?' selected':'')+'>'+E(x.dati.da.split('-').reverse().join('/')+' – '+x.dati.a.split('-').reverse().join('/'))+'</option>'; }).join('')+'</select></label>'
+    +'<label style="font-size:12px;font-weight:700;color:#64748b;">Rimanenze finali al '+E(rec.dati.a.split('-').reverse().join('/'))+'<input inputmode="decimal" value="'+(rec.rimFin!=null?E(ceIn(rec.rimFin)):'')+'" placeholder="'+(r.haRim?(E(ceIn(r.rimFin))+' (dal 1/1 dell’anno dopo)'):'es. 815.000,00')+'" onchange="ceRimSalva(\''+rec.id+'\',this.value)" style="display:block;margin-top:3px;width:230px;padding:8px 10px;border:2px solid '+(r.haRim?'#cbd5e1':'#f59e0b')+';border-radius:8px;font-family:inherit;font-size:14px;font-weight:700;"></label>'
+    +'<div style="font-size:12px;color:#64748b;flex:1;min-width:220px;">'+(rec.dati.quadra?'✅ Numeri letti dal PDF: i totali quadrano con la stampa.':'⚠️ I totali letti non quadrano con quelli stampati: controlla il PDF.')+'</div></div>';
+  if(!r.haRim) h+='<div style="background:#fffbeb;border:1px solid #fcd34d;border-radius:12px;padding:12px 14px;margin-bottom:14px;font-size:13px;color:#92400e;"><b>Inserisci le rimanenze finali</b> qui sopra: senza, il costo del venduto è sbagliato e l’utile non si può calcolare. La stampa dice '+ceEu0(r.stampato)+' perché le auto in magazzino non sono contate.</div>';
+  /* numeri chiave */
+  var card=function(t,v,sub,col){ return '<div style="flex:1;min-width:175px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;"><div style="font-size:12px;font-weight:700;color:#64748b;">'+t+'</div><div style="font-size:21px;font-weight:900;margin-top:3px;color:'+(col||'#0f172a')+';">'+v+'</div><div style="font-size:11.5px;color:#64748b;margin-top:2px;">'+(sub||'')+'</div></div>'; };
+  var dlt=function(a,b,pc){ if(b==null||!isFinite(b)) return ''; var d=a-b; return '<span style="color:'+(d>=0?'#16a34a':'#dc2626')+';font-weight:800;">'+(pc?((d>=0?'+':'−')+Math.abs(d*100).toFixed(1).replace('.',',')+' punti'):((d>=0?'+':'−')+ceEu0(Math.abs(d)).replace('−','')+(b?(' ('+(d>=0?'+':'−')+Math.abs(Math.round(d/Math.abs(b)*100))+'%)'):'')))+'</span> vs '+E(pv.nome); };
+  h+='<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;">'
+    +card('Ricavi', ceEu0(r.valProd), p?dlt(r.valProd,p.valProd):'')
+    +card('Margine lordo', r.haRim?ceEu0(r.ml):'—', r.haRim?(cePc(r.ml/r.valProd)+' dei ricavi'+(pOk?'<br>'+dlt(r.ml/r.valProd,p.ml/p.valProd,true):'')):'servono le rimanenze')
+    +card('EBITDA', r.haRim?ceEu0(r.ebitda):'—', r.haRim?(cePc(r.ebitda/r.valProd)+' dei ricavi'+(pOk?'<br>'+dlt(r.ebitda,p.ebitda):'')):'')
+    +card(r.imposte?'Utile netto':'Utile (prima delle imposte)', r.haRim?ceEu0(r.utile):'—', r.haRim?((pOk?dlt(r.utile,p.utile):'')+'<br>media '+ceEu0(r.utile/n)+' al mese'):'', r.haRim?(r.utile>=0?'#166534':'#dc2626'):'#94a3b8')
+    +'</div>';
+  if(p && pv.stima) h+='<div style="font-size:12px;color:#64748b;margin:-6px 0 14px;">Confronto con '+E(pv.nome)+': non c’è il conto economico di quel mese, quindi l’anno '+(+anno-1)+' è preso in proporzione ('+n+' mesi su 12). Caricando anche i mesi dell’anno scorso il confronto diventa esatto.</div>';
+  h+='<div id="ce-commento-pos"></div>';
+  if(r.haRim) h+=box('Da ricavi a utile', ceCascata(r));
+  /* conto economico riclassificato */
+  var righe=[['Vendite auto e trapassi','vendite'],['Provvigioni e servizi','servizi'],['Altri ricavi','altriRic'],['= Ricavi','valProd',1],['Rimanenze iniziali','rimIni',0,1],['Acquisti auto, ricambi, lavorazioni, trasporti, immatricolazioni','acquisti',0,1],['Rimanenze finali','rimFin',0,0,1],['= Costo del venduto','cv',1,1],['= MARGINE LORDO','ml',2],['Personale e amministratore','pers',0,1],['Spese di struttura','strutt',0,1],['= EBITDA (margine operativo lordo)','ebitda',2],['Ammortamenti','amm',0,1],['= EBIT (risultato operativo)','ebit',1],['Proventi finanziari','finAtt'],['Interessi e oneri finanziari','finPass',0,1],['Straordinari','straord',0,1],['= Risultato prima delle imposte','ante',1],['Imposte (IRES, IRAP)','imposte',0,1],['= UTILE','utile',2]];
+  var tb='<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;min-width:640px;"><tr style="color:#64748b;font-size:11.5px;text-align:right;"><th style="text-align:left;padding:6px 4px;">'+E(rec.dati.da.split('-').reverse().join('/')+' – '+rec.dati.a.split('-').reverse().join('/'))+'</th><th style="padding:6px 4px;">Importo</th><th style="padding:6px 4px;">% ricavi</th>'+(p?'<th style="padding:6px 4px;">'+E(pv.nome)+(pv.stima?' (stima)':'')+'</th><th style="padding:6px 4px;">Differenza</th>':'')+'</tr>';
+  righe.forEach(function(q){
+    var v=r[q[1]], pvv=p?p[q[1]]:null, tot=q[2], neg=q[3], sottr=q[4];
+    if(!v && !pvv && !tot) return;
+    var dip=(['cv','ml','ebitda','ebit','ante','utile','rimFin'].indexOf(q[1])>=0), serve=dip && !r.haRim; if(dip && !pOk) pvv=null;
+    var st=tot===2?'font-weight:900;background:#eef4ff;':tot?'font-weight:800;background:#f8fafc;':'';
+    var d=(pvv!=null&&!serve)?(v-pvv):null, buono=d==null?null:(neg?d<=0:d>=0);
+    tb+='<tr style="border-top:1px solid #eef2f7;'+st+'"><td style="padding:7px 4px;">'+E(q[0])+(sottr?' <span style="color:#94a3b8;">(si tolgono)</span>':'')+'</td>'
+      +'<td style="padding:7px 4px;text-align:right;">'+(serve?'<span style="color:#b45309;">servono le rimanenze</span>':ceEu0(v))+'</td>'
+      +'<td style="padding:7px 4px;text-align:right;color:#64748b;">'+(serve||q[1].indexOf('rim')===0?'':cePc(v/r.valProd))+'</td>'
+      +(p?'<td style="padding:7px 4px;text-align:right;color:#64748b;">'+(pvv==null?'—':ceEu0(pvv))+'</td><td style="padding:7px 4px;text-align:right;font-weight:700;color:'+(d==null||Math.abs(d)<1?'#94a3b8':buono?'#16a34a':'#dc2626')+';">'+(d==null||q[1].indexOf('rim')===0?'':((d>=0?'+':'−')+ceEu0(Math.abs(d)).replace('−','')))+'</td>':'')+'</tr>';
+  });
+  h+=box('Conto economico riclassificato', tb+'</table></div><div style="font-size:11.5px;color:#64748b;margin-top:8px;">'+(r.amm?'':'Nel conto economico non ci sono ammortamenti: per ora EBIT ed EBITDA coincidono. ')+(r.imposte?'':'Le imposte non sono registrate in questo periodo: l’utile è prima delle imposte. ')+'I rimborsi per i trapassi anticipati sono nei ricavi e il loro costo negli acquisti, quindi si compensano.</div>');
+  /* indici */
+  var sp=ceSp()[anno]||{}, spP=ceSp()[+anno-1]||{};
+  var ann=function(x){ return x*k12; };
+  var rot=(r.haRim && (r.rimIni+r.rimFin)>0)?(ann(r.cv)/((r.rimIni+r.rimFin)/2)):null;
+  var fissi=r.pers+r.strutt+r.amm+r.finPass-r.finAtt, mlp=r.haRim?r.ml/r.valProd:null, bep=(mlp>0)?ann(fissi)/mlp:null;
+  var ind=[
+    ['ROS – redditività delle vendite', r.haRim?r.ebit/r.valProd:null, 'pc', 'Su 100 € di ricavi, quanti restano dopo tutti i costi della gestione (prima di interessi e imposte).', pOk&&r.haRim?p.ebit/p.valProd:null],
+    ['Margine lordo %', mlp, 'pc', 'Quanto guadagni sulle auto vendute e sui servizi, prima di personale e spese.', pOk&&r.haRim?p.ml/p.valProd:null],
+    ['Incidenza del personale', r.pers/r.valProd, 'pc-', 'Stipendi, contributi, TFR e compenso dell’amministratore sui ricavi.', p?p.pers/p.valProd:null],
+    ['Incidenza della struttura', r.strutt/r.valProd, 'pc-', 'Affitto, utenze, abbonamenti, consulenze e spese generali sui ricavi.', p?p.strutt/p.valProd:null],
+    ['Incidenza degli interessi', r.finPass/r.valProd, 'pc-', 'Interessi su mutui e dilazioni sui ricavi.', p?p.finPass/p.valProd:null],
+    ['Rotazione del magazzino', rot, 'x', 'Quante volte in un anno vendi l’equivalente del magazzino medio. Più alto = auto che girano più in fretta.'],
+    ['Giorni medi di giacenza', rot?365/rot:null, 'gg', 'In media quanti giorni resta un’auto in magazzino prima di essere venduta.'],
+    ['Punto di pareggio (anno)', bep, 'eu', 'Ricavi annui che servono per coprire tutti i costi fissi (personale, struttura, interessi) con il margine attuale.'],
+    ['Margine di sicurezza', bep?(ann(r.valProd)-bep)/ann(r.valProd):null, 'pc', 'Di quanto possono scendere i ricavi prima di andare in perdita.']
+  ];
+  var ebitA=ann(r.ebit), utA=ann(r.utile);
+  var ind2=[
+    ['ROI – rendimento del capitale investito', (r.haRim&&sp.attivo)?ebitA/sp.attivo:null, 'pc', 'Risultato operativo (su base annua) diviso il totale dell’attivo: quanto rende ogni euro investito nell’azienda.', 'attivo'],
+    ['ROE – rendimento del capitale proprio', (r.haRim&&sp.pn)?utA/sp.pn:null, 'pc', 'Utile (su base annua) diviso il patrimonio netto: quanto rendono i soldi dei soci.', 'pn'],
+    ['ROA – rendimento dell’attivo', (r.haRim&&sp.attivo)?utA/sp.attivo:null, 'pc', 'Utile (su base annua) diviso il totale dell’attivo.', 'attivo'],
+    ['Rotazione del capitale investito', sp.attivo?ann(r.valProd)/sp.attivo:null, 'x', 'Ricavi annui diviso attivo. ROI = ROS × questa rotazione.', 'attivo'],
+    ['Leva finanziaria', (sp.attivo&&sp.pn)?sp.attivo/sp.pn:null, 'x', 'Attivo diviso patrimonio netto: quanto l’azienda lavora con soldi non suoi. Sopra 3 è da tenere d’occhio.', 'pn'],
+    ['Debiti finanziari / patrimonio netto', (sp.debFin!=null&&sp.pn)?sp.debFin/sp.pn:null, 'x', 'Quanto pesano banche e finanziamenti rispetto ai soldi dei soci.', 'debFin'],
+    ['PFN / EBITDA', (sp.debFin!=null&&r.haRim&&r.ebitda>0)?((sp.debFin-(sp.liq||0))/ann(r.ebitda)):null, 'anni', 'Debiti finanziari meno liquidità, diviso EBITDA annuo: in quanti anni ripaghi i debiti con la gestione. Sotto 3 è sano.', 'debFin'],
+    ['Copertura degli interessi', (r.haRim&&r.finPass>0)?r.ebit/r.finPass:null, 'x', 'Quante volte il risultato operativo copre gli interessi. Sopra 3 è tranquillo.']
+  ];
+  var fmt=function(v,t){ if(v==null||!isFinite(v)) return '—'; if(t.indexOf('pc')===0) return cePc(v); if(t==='x') return v.toFixed(2).replace('.',',')+(t==='x'?'×':''); if(t==='gg') return Math.round(v)+' giorni'; if(t==='anni') return v.toFixed(1).replace('.',',')+' anni'; if(t==='eu') return ceEu0(v); return v; };
+  var cella=function(q, mancaSp){ return '<div style="flex:1;min-width:250px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:11px 13px;"><div style="font-size:12.5px;font-weight:800;color:#334155;">'+q[0]+'</div><div style="font-size:20px;font-weight:900;margin:3px 0;">'+fmt(q[1],q[2])
+    +(q[4]!=null&&typeof q[4]==='number'&&q[1]!=null?'<span style="font-size:12px;font-weight:700;color:#64748b;"> · prima '+fmt(q[4],q[2])+'</span>':'')+'</div><div style="font-size:11.5px;color:#64748b;line-height:1.35;">'+q[3]+(mancaSp&&q[1]==null?' <b style="color:#b45309;">Inserisci i dati di bilancio qui sotto.</b>':'')+'</div></div>'; };
+  h+=box('Indici di gestione', '<div style="display:flex;gap:10px;flex-wrap:wrap;">'+ind.map(function(q){ return cella(q); }).join('')+'</div>'
+    +(n<12?'<div style="font-size:11.5px;color:#64748b;margin-top:8px;">Rotazione, giacenza e pareggio sono riportati su base annua ('+n+' mesi × 12/'+n+').</div>':''));
+  var inp=function(c,t){ var v=sp[c]; return '<label style="font-size:12px;font-weight:700;color:#64748b;flex:1;min-width:190px;">'+t+'<input inputmode="decimal" value="'+(v!=null?E(ceIn(v)):'')+'" onchange="ceSpSalva(\''+anno+'\',\''+c+'\',this.value)" style="display:block;margin-top:3px;width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;font-size:14px;font-weight:700;"></label>'; };
+  h+=box('Indici di bilancio (ROI, ROE e gli altri)', '<div style="display:flex;gap:10px;flex-wrap:wrap;">'+ind2.map(function(q){ return cella(q,true); }).join('')+'</div>'
+    +'<div style="margin-top:14px;padding-top:12px;border-top:1px solid #eef2f7;"><div style="font-size:13px;font-weight:800;margin-bottom:4px;">Dati di bilancio '+anno+' (stato patrimoniale)</div><div style="font-size:12px;color:#64748b;margin-bottom:8px;">Questi numeri non sono nel conto economico: li trovi nell’ultimo bilancio o li chiedi al commercialista. Basta inserirli una volta l’anno.</div>'
+    +'<div style="display:flex;gap:10px;flex-wrap:wrap;">'+inp('attivo','Totale attivo (capitale investito)')+inp('pn','Patrimonio netto')+inp('debFin','Debiti verso banche e finanziamenti')+inp('liq','Liquidità (cassa e banche)')+'</div></div>');
+  /* dove spendo */
+  var fo=ceFoglie(rec.dati), foP=pv?ceFoglie(pv.rec.dati):[], kP=pv?(pv.stima?pv.k:1):1;
+  var pOf=function(c){ var x=foP.filter(function(v){ return v.c===c; })[0]; return pv?(x?x.v*kP:0):null; };
+  var gest=fo.filter(function(v){ var g=ceGruppo(v); return ['pers','strutt','fin','straord','amm'].indexOf(g)>=0; }).map(function(v){ return { nome:v.d.charAt(0)+v.d.slice(1).toLowerCase(), v:v.v, p:pOf(v.c), c:v.c }; }).sort(function(a,b){ return b.v-a.v; });
+  var totG=gest.reduce(function(a,x){ return a+x.v; },0);
+  /* per gruppo di struttura */
+  var grp={}; fo.forEach(function(v){ var g=ceGruppo(v); if(['pers','strutt','fin','straord','amm'].indexOf(g)<0) return; var p2=v.c.split('.').slice(0,2).join('.'), nm=g==='pers'?'Personale e amministratore':g==='fin'?'Interessi e oneri finanziari':g==='straord'?'Straordinari':g==='amm'?'Ammortamenti':(CE_STRUTT_NOMI[p2]||p2); grp[nm]=grp[nm]||{ nome:nm, v:0, p:pv?0:null }; grp[nm].v+=v.v; if(pv) grp[nm].p+=pOf(v.c)||0; });
+  foP.forEach(function(v){ if(fo.some(function(w){ return w.c===v.c; })) return; var g=ceGruppo(v); if(['pers','strutt','fin','straord','amm'].indexOf(g)<0) return; var p2=v.c.split('.').slice(0,2).join('.'), nm=g==='pers'?'Personale e amministratore':g==='fin'?'Interessi e oneri finanziari':g==='straord'?'Straordinari':g==='amm'?'Ammortamenti':(CE_STRUTT_NOMI[p2]||p2); grp[nm]=grp[nm]||{ nome:nm, v:0, p:0 }; grp[nm].p+=v.v*kP; });
+  var grpL=Object.keys(grp).map(function(k){ return grp[k]; }).sort(function(a,b){ return b.v-a.v; });
+  h+=box('Dove spendo: costi di gestione ('+ceEu0(totG)+', '+ceEu0(totG/n)+' al mese)', '<div style="font-size:12px;color:#64748b;margin-bottom:8px;">Tutto tranne l’acquisto delle auto. Barra blu = '+E(r.mesi+' mesi '+anno)+(pv?(', barra grigia = '+E(pv.nome)+(pv.stima?' in proporzione':'')):'')+'. La % è la variazione: rosso = spendi di più.</div>'
+    +ceBarre(grpL,{costo:true})
+    +'<details style="margin-top:10px;"><summary style="cursor:pointer;font-weight:800;font-size:13px;">Tutte le voci, una per una ('+gest.length+')</summary><div style="margin-top:6px;">'+ceBarre(gest,{costo:true, col:'#64748b'})+'</div></details>');
+  /* da dove arrivano i ricavi */
+  var ric=fo.filter(function(v){ return v.c.indexOf('80')===0 && ceGruppo(v)!=='rFin'; }).map(function(v){ return { nome:v.d.charAt(0)+v.d.slice(1).toLowerCase(), v:v.v, p:pOf(v.c) }; }).sort(function(a,b){ return b.v-a.v; });
+  h+=box('Da dove arrivano i ricavi', ceBarre(ric,{col:'#16a34a'}));
+  /* acquisti per il venduto */
+  var acq=fo.filter(function(v){ return ceGruppo(v)==='cv'; }).map(function(v){ return { nome:v.d.charAt(0)+v.d.slice(1).toLowerCase(), v:v.v, p:pOf(v.c) }; }).sort(function(a,b){ return b.v-a.v; });
+  h+=box('Acquisti di auto e costi diretti sulle vendite', ceBarre(acq,{costo:true,col:'#7c3aed'}));
+  /* cosa e' cambiato */
+  if(pv){
+    var tutteC={}; fo.concat(foP).forEach(function(v){ if(v.c.indexOf('71')===0) return; tutteC[v.c]=v.d; });
+    var cam=Object.keys(tutteC).map(function(c){ var a=(fo.filter(function(v){ return v.c===c; })[0]||{v:0}).v, b=pOf(c)||0; return { c:c, nome:tutteC[c].charAt(0)+tutteC[c].slice(1).toLowerCase(), a:a, b:b, d:a-b, ric:c.indexOf('80')===0 }; }).filter(function(x){ return Math.abs(x.d)>=500; }).sort(function(x,y){ return Math.abs(y.d)-Math.abs(x.d); }).slice(0,14);
+    h+=box('Cosa è cambiato rispetto a '+E(pv.nome)+(pv.stima?' (in proporzione)':''), '<table style="width:100%;border-collapse:collapse;font-size:13px;">'
+      +cam.map(function(x){ var bene=x.ric?x.d>0:x.d<0; return '<tr style="border-top:1px solid #eef2f7;"><td style="padding:6px 4px;">'+(x.ric?'📈 ':'💸 ')+E(x.nome)+'</td><td style="padding:6px 4px;text-align:right;color:#64748b;">'+ceEu0(x.b)+' → '+ceEu0(x.a)+'</td><td style="padding:6px 4px;text-align:right;font-weight:800;color:'+(bene?'#16a34a':'#dc2626')+';">'+(x.d>=0?'+':'−')+ceEu0(Math.abs(x.d)).replace('−','')+'</td></tr>'; }).join('')+'</table>'
+      +'<div style="font-size:11.5px;color:#64748b;margin-top:6px;">📈 ricavi · 💸 costi. Verde = a tuo favore. Le 14 differenze più grandi.</div>');
+  }
+  _ceUltimo={ rec:rec, r:r, pv:pv, ind:ind, ind2:ind2, grp:grpL, ric:ric, acq:acq, cam:(typeof cam!=='undefined'?cam:null), sp:sp };
+  /* andamento mese per mese */
+  var anRecs=recs.filter(function(x){ return x.mese.slice(0,4)===anno; }).sort(function(a,b){ return a.mese.localeCompare(b.mese); });
+  var tr=ceTrend(anRecs);
+  h=h.replace('<div id="ce-commento-pos"></div>', ceCommentoHtml(rec, r));
+  h+=box('Andamento mese per mese '+anno, tr||'<div style="font-size:13px;color:#64748b;">Appena Arianna carica anche il prossimo mese, qui vedi ricavi e utile di ogni singolo mese (il conto economico è progressivo: il mese si ottiene per differenza).</div>');
+  return h;
+}
+/* ===== CONTO ECONOMICO NASCOSTO (07/12/2026, Davide) =====
+   Con un clic la parte del conto economico sparisce per tutti, su tutti i
+   dispositivi: niente scheda, niente analisi, niente caricamenti, il menu
+   torna a dire solo "F24". I dati restano salvati e con "Ripristina" torna
+   tutto com'era. In piu' "Oscura i numeri": sfoca le cifre dell'analisi
+   su questo schermo (per quando qualcuno guarda). */
+var CE_HIDE_KEY='ea_ce_nascosto', CE_BLUR_KEY='ea_ce_oscura';
+function ceNascosto(){ try{ return localStorage.getItem(CE_HIDE_KEY)==='1'; }catch(e){ return false; } }
+function ceTabs(){ var t=[['versamenti','Versamenti'],['mesi','Per mese'],['codici','Per codice tributo']]; if(!ceNascosto()) t.push(['ce','📊 Conto economico']); return t; }
+function ceNascostoApplica(){
+  var on=ceNascosto(), nome=on?'F24':'F24 e conto economico';
+  try{ SIDEBAR_TITLES.f24=nome; }catch(e){}
+  try{ var b=document.querySelector('#si-f24 .si-label'); if(b) b.textContent=' '+nome; }catch(e){}
+  try{ var t=document.getElementById('contentTitle'), v=document.getElementById('view-f24'); if(t && v && v.offsetParent && /^F24/i.test(t.textContent)) t.textContent=nome; }catch(e){}
+  if(on && typeof _f24Tab!=='undefined' && _f24Tab==='ce') _f24Tab='versamenti';
+}
+function ceNascondi(on){
+  if(!ceAdmin()) return;
+  if(on && !confirm('Nascondo tutta la parte del conto economico?\n\nSparisce per tutti e su tutti i dispositivi (anche per Arianna): scheda, analisi, caricamenti. I dati restano salvati e la rimetti quando vuoi.')) return;
+  try{ localStorage.setItem(CE_HIDE_KEY, on?'1':'0'); }catch(e){}
+  try{ cfgSupaSave('ce_nascosto', { on:!!on, ts:Date.now() }); }catch(e){}
+  ceNascostoApplica(); _f24Tab=on?'versamenti':'ce'; f24Render();
+  if(typeof tcToastNew==='function') tcToastNew(on?'Conto economico nascosto':'Conto economico ripristinato', true);
+}
+function ceOscura(){ try{ return localStorage.getItem(CE_BLUR_KEY)==='1'; }catch(e){ return false; } }
+function ceOscuraCambia(){ try{ localStorage.setItem(CE_BLUR_KEY, ceOscura()?'0':'1'); }catch(e){} f24Render(); }
+try{ setTimeout(function(){ cfgSupaLoad('ce_cancellato', function(b){ var ts=(b&&b.ts)||0; if(ts>ceCancTs()){ try{ localStorage.setItem(CE_CANC_KEY,String(ts)); }catch(e){} ceSave(ceLoad().filter(function(x){ return (x.updatedAt||0)>ts; })); try{ if(document.getElementById('view-f24') && document.getElementById('view-f24').offsetParent) f24Render(); }catch(e){} } }, function(){ return { ts:ceCancTs() }; }); }, 2600); }catch(e){}
+try{ ceNascostoApplica(); setTimeout(function(){ cfgSupaLoad('ce_nascosto', function(b){ try{ localStorage.setItem(CE_HIDE_KEY, (b&&b.on)?'1':'0'); }catch(e){} ceNascostoApplica(); try{ if(document.getElementById('view-f24') && document.getElementById('view-f24').offsetParent) f24Render(); }catch(e){} }, function(){ return { on:ceNascosto() }; }); }, 2500); }catch(e){}
+/* ===== COMMENTO AI E ELIMINAZIONE (07/12/2026, Davide) =====
+   Tutto dentro l'app. "Scrivi il commento" manda all'AI (funzione
+   analisi-ce) solo i numeri gia' calcolati qui; il commento resta salvato
+   sul mese e si rifa' solo quando lo chiedi (o se cambiano i numeri).
+   "Elimina tutto": prima scarica una copia (file .json), poi cancella dal
+   database e da tutti i dispositivi. "Ripristina da copia" rimette tutto. */
+var EA_CE_AI_URL='https://jasrectyddshjizpxiia.supabase.co/functions/v1/analisi-ce';
+var _ceUltimo=null, _ceAiIn=false;
+var CE_CANC_KEY='ea_ce_canc_ts';
+function ceCancTs(){ try{ return +localStorage.getItem(CE_CANC_KEY)||0; }catch(e){ return 0; } }
+function ceImpronta(rec){ var sp=ceSp()[String(rec.mese).slice(0,4)]||{}; return [rec.dati&&rec.dati.a, rec.dati&&rec.dati.totCosti, rec.dati&&rec.dati.totRicavi, ceRimFin(rec), sp.attivo, sp.pn, sp.debFin, sp.liq].join('|'); }
+function ceTond(o){ var x={}; Object.keys(o||{}).forEach(function(k){ var v=o[k]; x[k]=(typeof v==='number')?Math.round(v):v; }); return x; }
+function ceDatiPerAI(){
+  var u=_ceUltimo; if(!u) return null;
+  var ind=function(l){ return l.map(function(q){ return { indice:q[0], valore:(q[1]==null||!isFinite(q[1]))?null:(q[2].indexOf('pc')===0?Math.round(q[1]*1000)/10+'%':Math.round(q[1]*100)/100+(q[2]==='gg'?' giorni':q[2]==='anni'?' anni':q[2]==='eu'?' euro':'')), annoPrima:(typeof q[4]==='number'&&isFinite(q[4]))?(Math.round(q[4]*1000)/10+'%'):undefined }; }); };
+  return {
+    azienda:'Europa Auto S.r.l. (concessionaria auto nuove e usate)',
+    periodo:{ dal:u.r.da, al:u.r.a, mesi:u.r.mesi },
+    rimanenzeFinaliInserite:u.r.haRim,
+    riclassificato:ceTond({ ricavi:u.r.valProd, venditeAuto:u.r.vendite, provvigioniServizi:u.r.servizi, altriRicavi:u.r.altriRic, rimanenzeIniziali:u.r.rimIni, acquisti:u.r.acquisti, rimanenzeFinali:u.r.rimFin, costoDelVenduto:u.r.haRim?u.r.cv:null, margineLordo:u.r.haRim?u.r.ml:null, personale:u.r.pers, struttura:u.r.strutt, ebitda:u.r.haRim?u.r.ebitda:null, ammortamenti:u.r.amm, interessi:u.r.finPass, straordinari:u.r.straord, imposte:u.r.imposte, utile:u.r.haRim?u.r.utile:null }),
+    annoPrima:u.pv?{ periodo:u.pv.nome, stimaInProporzione:!!u.pv.stima, numeri:ceTond({ ricavi:u.pv.r.valProd, venditeAuto:u.pv.r.vendite, provvigioniServizi:u.pv.r.servizi, acquisti:u.pv.r.acquisti, costoDelVenduto:u.pv.r.haRim?u.pv.r.cv:null, margineLordo:u.pv.r.haRim?u.pv.r.ml:null, personale:u.pv.r.pers, struttura:u.pv.r.strutt, ebitda:u.pv.r.haRim?u.pv.r.ebitda:null, interessi:u.pv.r.finPass, imposte:u.pv.r.imposte, utile:u.pv.r.haRim?u.pv.r.utile:null }) }:null,
+    indiciGestione:ind(u.ind), indiciBilancio:ind(u.ind2), datiBilancioInseriti:!!(u.sp&&u.sp.attivo&&u.sp.pn),
+    costiGestionePerCategoria:u.grp.map(function(g){ return { voce:g.nome, importo:Math.round(g.v), annoPrima:g.p==null?null:Math.round(g.p) }; }),
+    ricaviPerVoce:u.ric.map(function(g){ return { voce:g.nome, importo:Math.round(g.v), annoPrima:g.p==null?null:Math.round(g.p) }; }),
+    acquistiPerVoce:u.acq.map(function(g){ return { voce:g.nome, importo:Math.round(g.v), annoPrima:g.p==null?null:Math.round(g.p) }; }),
+    differenzePiuGrandi:(u.cam||[]).map(function(x){ return { voce:x.nome, prima:Math.round(x.b), adesso:Math.round(x.a), tipo:x.ric?'ricavo':'costo' }; })
+  };
+}
+function ceCommentoHtml(rec, r){
+  var E=f24E, c=rec.commento, vecchio=c && c.impronta!==ceImpronta(rec);
+  var col={ bene:['#f0fdf4','#16a34a','✅'], attenzione:['#fffbeb','#d97706','⚠️'], azione:['#eef4ff','#1a4fa0','🎯'] };
+  var bt=function(t){ return '<button onclick="ceCommento()" '+(_ceAiIn?'disabled':'')+' style="padding:8px 14px;border-radius:9px;border:none;background:#0f172a;color:#fff;font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;opacity:'+(_ceAiIn?'.6':'1')+';">'+(_ceAiIn?'⏳ Sto scrivendo il commento…':t)+'</button>'; };
+  var h='<div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:16px 18px;margin-bottom:14px;">'
+    +'<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:'+(c?'10px':'0')+';"><div style="flex:1;min-width:200px;font-weight:800;font-size:15px;">🤖 Commento</div>';
+  if(!c){ return h+bt('Scrivi il commento')+'</div><div style="font-size:12.5px;color:#64748b;margin-top:6px;">L’AI legge i numeri di questa pagina e scrive cosa va bene, cosa tenere d’occhio e cosa fare. Il commento resta salvato su questo mese.'+(r.haRim?'':' <b style="color:#b45309;">Meglio inserire prima le rimanenze finali.</b>')+'</div><div id="ce-ai-stato" style="font-size:12.5px;margin-top:6px;"></div></div>'; }
+  h+='<span style="font-size:11.5px;color:#94a3b8;">scritto il '+new Date(c.ts).toLocaleDateString('it-IT')+' alle '+new Date(c.ts).toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})+'</span>'+bt(vecchio?'Rifallo con i numeri nuovi':'Rifallo')+'</div>';
+  if(vecchio) h+='<div style="background:#fffbeb;border:1px solid #fcd34d;border-radius:10px;padding:8px 12px;font-size:12.5px;color:#92400e;margin-bottom:10px;">Dopo questo commento sono cambiati dei numeri (rimanenze o dati di bilancio): rifallo per averlo aggiornato.</div>';
+  h+='<div id="ce-ai-stato" style="font-size:12.5px;margin-bottom:6px;"></div>';
+  if(c.sintesi) h+='<div style="font-size:14px;line-height:1.55;color:#0f172a;margin-bottom:12px;">'+E(c.sintesi)+'</div>';
+  h+='<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px;">'+(c.punti||[]).map(function(p){ var k=col[p.tipo]||col.attenzione; return '<div style="background:'+k[0]+';border-left:4px solid '+k[1]+';border-radius:10px;padding:10px 12px;"><div style="font-weight:800;font-size:13px;margin-bottom:3px;">'+k[2]+' '+E(p.titolo)+'</div><div style="font-size:12.5px;line-height:1.45;color:#334155;">'+E(p.testo)+'</div></div>'; }).join('')+'</div>';
+  return h+'<div style="font-size:11px;color:#94a3b8;margin-top:8px;">Commento scritto dall’AI sui numeri di questa pagina: controlla sempre prima di decidere.</div></div>';
+}
+function ceCommento(){
+  if(_ceAiIn || !ceAdmin()) return;
+  var u=_ceUltimo, d=ceDatiPerAI(); if(!u || !d) return;
+  var rec=u.rec, id=rec.id, imp=ceImpronta(rec);
+  _ceAiIn=true; f24Render();
+  var ctrl=(typeof AbortController!=='undefined')?new AbortController():null, tm=setTimeout(function(){ try{ ctrl&&ctrl.abort(); }catch(e){} }, 120000);
+  var fine=function(msg){ _ceAiIn=false; clearTimeout(tm); f24Render(); if(msg) setTimeout(function(){ var s=document.getElementById('ce-ai-stato'); if(s){ s.style.color='#dc2626'; s.textContent=msg; } }, 30); };
+  fetch(EA_CE_AI_URL,{ method:'POST', signal:ctrl?ctrl.signal:undefined, headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+EA_MSG_KEY, 'apikey':EA_MSG_KEY }, body:JSON.stringify({ dati:d }) })
+  .then(function(r){ if(r.status===404) return { ok:false, error:'la funzione analisi-ce non è ancora pubblicata su Supabase' }; return r.json().catch(function(){ return { ok:false, error:'risposta non leggibile' }; }); })
+  .then(function(j){
+    if(!j || !j.ok) return fine('⚠ Commento non scritto: '+((j&&j.error)||'errore')+'.');
+    var l=ceLoad(), i=l.findIndex(function(x){ return x.id===id; }); if(i<0) return fine();
+    l[i].commento={ ts:Date.now(), sintesi:j.sintesi||'', punti:j.punti||[], impronta:imp, modello:j.modello||'' }; l[i].updatedAt=Date.now();
+    ceSave(l); f24Supa(l[i]); fine();
+  }).catch(function(e){ fine('⚠ Commento non scritto: '+((e&&e.name==='AbortError')?'l’AI ci ha messo troppo, riprova':(e&&e.message)||e)+'.'); });
+}
+/* ---- elimina tutto / ripristina da copia ---- */
+function ceCopiaScarica(){
+  var l=ceLoad(), dati={ tipo:'europa-auto-conto-economico', creato:new Date().toISOString(), record:l };
+  var bl=new Blob([JSON.stringify(dati,null,1)],{type:'application/json'}), a=document.createElement('a'), d=new Date();
+  a.href=URL.createObjectURL(bl); a.download='conto-economico-copia-'+d.getFullYear()+('0'+(d.getMonth()+1)).slice(-2)+('0'+d.getDate()).slice(-2)+'.json';
+  document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  return l.length;
+}
+function ceEliminaTutto(){
+  if(!ceAdmin()) return;
+  var l=ceLoad(); if(!l.length){ alert('Non c’è niente da eliminare.'); return; }
+  if(!confirm('Elimino TUTTO il conto economico?\n\n1) Ora scarico una copia sul tuo computer (file .json): tienila, serve per rimettere tutto.\n2) Poi cancello analisi, rimanenze, commenti, dati di bilancio e l’elenco dei file, dal database e da tutti i dispositivi.\n\nI PDF caricati restano nell’archivio file.')) return;
+  ceCopiaScarica();
+  setTimeout(function(){
+    if(!confirm('Hai la copia scaricata? Confermi la cancellazione?')) return;
+    var ids=l.map(function(x){ return x.id; }), ts=Date.now();
+    try{ localStorage.setItem(CE_CANC_KEY, String(ts)); }catch(e){}
+    try{ cfgSupaSave('ce_cancellato', { ts:ts }); }catch(e){}
+    ceSave([]);
+    var sb=(typeof sbClient==='function')?sbClient():null;
+    if(sb) sb.from('f24_app').delete().in('id', ids).then(function(r){ if(r && r.error){ try{ tcToastNew('Cancellazione online non riuscita: '+r.error.message, false); }catch(e){} } else { try{ tcToastNew('🗑️ Conto economico eliminato', true); }catch(e){} } });
+    _ceSel=null; f24Render();
+  }, 700);
+}
+function ceRipristinaCopia(input){
+  var f=input&&input.files&&input.files[0]; if(input) input.value=''; if(!f || !ceAdmin()) return;
+  f.text().then(function(t){
+    var j=JSON.parse(t); if(!j || j.tipo!=='europa-auto-conto-economico' || !Array.isArray(j.record)) throw new Error('non è una copia del conto economico');
+    var now=Date.now(), l=ceLoad();
+    j.record.forEach(function(x){ if(!x||!x.id) return; x.updatedAt=now; x.deleted=false; var i=l.findIndex(function(y){ return y.id===x.id; }); if(i>=0) l[i]=x; else l.push(x); f24Supa(x); });
+    ceSave(l); f24Render(); try{ tcToastNew('✅ Ripristinati '+j.record.length+' record del conto economico', true); }catch(e){}
+  }).catch(function(e){ alert('Copia non ripristinata: '+((e&&e.message)||e)); });
 }
 function f24Anni(){
   var a={}, y=new Date().getFullYear(); a[y]=1; a[y-1]=1;
@@ -13560,6 +13988,7 @@ function f24Anni(){
 function f24Render(){
   var w=document.getElementById('view-f24'); if(!w) return;
   if(!f24Puo() && !(typeof eaIsContabilita==='function' && eaIsContabilita())){ w.innerHTML='<div style="padding:30px;color:#64748b;">Sezione riservata all’amministrazione.</div>'; return; }
+  if(_f24Tab==='ce' && ceNascosto()) _f24Tab='versamenti';
   if(_f24Tab==='ce'){ w.innerHTML=ceRender(); return; }
   var anno=_f24Anno||new Date().getFullYear();
   var tutti=f24Load().filter(function(m){ return m && !m.deleted; });
@@ -13590,12 +14019,13 @@ function f24Render(){
     +card('Confronto anno prima', totPrecStesso?f24Eu(totPrecStesso):'—', diffTxt, diff>0?'#b91c1c':'#166534')
     +'</div>'
     +'<div style="display:flex;gap:6px;margin-bottom:12px;">'
-    +[['versamenti','Versamenti'],['mesi','Per mese'],['codici','Per codice tributo'],['ce','\uD83D\uDCCA Conto economico']].map(function(t){ var on=(_f24Tab===t[0]); return '<button onclick="_f24Tab=\''+t[0]+'\';f24Render()" style="padding:8px 14px;border-radius:999px;border:1px solid '+(on?'#1a4fa0':'#cbd5e1')+';background:'+(on?'#1a4fa0':'#fff')+';color:'+(on?'#fff':'#334155')+';font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;">'+t[1]+'</button>'; }).join('')
+    +ceTabs().map(function(t){ var on=(_f24Tab===t[0]); return '<button onclick="_f24Tab=\''+t[0]+'\';f24Render()" style="padding:8px 14px;border-radius:999px;border:1px solid '+(on?'#1a4fa0':'#cbd5e1')+';background:'+(on?'#1a4fa0':'#fff')+';color:'+(on?'#fff':'#334155')+';font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;">'+t[1]+'</button>'; }).join('')
     +'</div>';
   if(_f24Tab==='mesi') h+=f24HtmlMesi(anno, lAnno, lPrec);
   else if(_f24Tab==='codici') h+=f24HtmlCodici(anno, lAnno);
   else h+=f24HtmlVersamenti(lAnno);
   h+='</div>';
+  if(ceNascosto() && ceAdmin()) h+='<div style="max-width:1200px;margin:18px auto 0;text-align:right;"><button onclick="ceNascondi(false)" title="Rimetti la parte nascosta" style="padding:4px 9px;border-radius:6px;border:1px solid #e2e8f0;background:transparent;color:#94a3b8;font-family:inherit;font-size:11px;cursor:pointer;">Ripristina</button></div>';
   w.innerHTML=h;
 }
 function f24HtmlVersamenti(l){
@@ -25588,7 +26018,35 @@ function mzListinoUsa(v){
   try{ el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true})); }catch(e){}
   if(typeof tcToastNew==='function') tcToastNew('Listino '+fcEu(v)+' € inserito: controllalo e premi Salva', true);
 }
-var MZ_ETICHETTE_SITO=['Pronta consegna','Unico proprietario','Tagliandi certificati','Tagliandata','Garanzia 24 mesi','Pari al nuovo','Full optional','Nuovo arrivo','Prezzo ribassato','Super offerta','Ultimo esemplare','Ideale neopatentati','IVA esposta','Ibrida','Elettrica','Plug-in','Gomme nuove','Cambio automatico','Pochi km','Prezzo con finanziamento','Permuta valutata al top','Promo del mese'];
+var MZ_ETICHETTE_SITO=['Nuovo arrivo','Pronta consegna','Unico proprietario','Tagliandi certificati','Tagliandata','Garanzia 24 mesi','Pari al nuovo','Full optional','Prezzo ribassato','Super offerta','Ultimo esemplare','Ideale neopatentati','IVA esposta','Ibrida','Elettrica','Plug-in','Gomme nuove','Cambio automatico','Pochi km','Prezzo con finanziamento','Permuta valutata al top','Promo del mese'];
+/* ===== "NUOVO ARRIVO" CHE SCADE DA SOLA (07/12/2026, Davide) =====
+   Ogni etichetta ricorda quando e' stata messa (etichettaTs). "Nuovo
+   arrivo" dopo 30 giorni si toglie da sola: il controllo gira su ogni
+   gestionale aperto (all'avvio e ogni 6 ore) e salva sul cloud, cosi' il
+   sito la perde subito. Le auto che l'avevano gia' senza data partono
+   dalla data di carico dell'auto, o da oggi se manca. */
+var MZ_NUOVO_ARRIVO_GG=30;
+function mzENuovoArrivo(t){ return /^nuov[oa]\s+arriv[oi]$/i.test(String(t||'').trim()); }
+function mzNuovoArrivoFine(a){ var ts=a&&a.etichettaTs; return ts?(ts+MZ_NUOVO_ARRIVO_GG*86400000):null; }
+function mzNuovoArrivoControlla(){
+  try{
+    var l=mzLoad(); if(!l || !l.length || !sbClient()) return;
+    var now=Date.now(), cambiate=[];
+    l.forEach(function(a){
+      if(!a || !mzENuovoArrivo(a.etichetta)) return;
+      if(!a.etichettaTs){ a.etichettaTs=Math.min(now, a.createdAt||a.caricatoTs||now); a.updatedAt=now; cambiate.push(a); }
+      if(now>=mzNuovoArrivoFine(a)){
+        a.etichetta=''; a.etichettaTs=null; a.updatedAt=now;
+        a.storicoEtichette=(a.storicoEtichette||[]).concat([{ ts:now, tolta:'Nuovo arrivo', motivo:'scaduta dopo '+MZ_NUOVO_ARRIVO_GG+' giorni' }]).slice(-10);
+        if(cambiate.indexOf(a)<0) cambiate.push(a);
+      }
+    });
+    if(!cambiate.length) return;
+    mzSave(l); cambiate.forEach(function(a){ mzSupaUpsert(a); });
+    try{ if(typeof mzRender==='function' && document.getElementById('view-magazzino') && document.getElementById('view-magazzino').offsetParent) mzRender(); }catch(e){}
+  }catch(e){ console.log('nuovo arrivo:', e); }
+}
+try{ setTimeout(mzNuovoArrivoControlla, 25000); setInterval(mzNuovoArrivoControlla, 6*3600000); }catch(e){}
 function mzEtichetteSito(a){
   var out=[], vista={};
   var add=function(t){ t=String(t||'').trim().slice(0,28); var k=t.toLowerCase(); if(!t || vista[k]) return; vista[k]=1; out.push(t); };
@@ -27122,7 +27580,7 @@ function mzForm(id){
      "Risparmia ... €" calcolato da listino e prezzo. */
   h+='<input type="text" id="mz_etichetta" list="mz_etichetta_list" autocomplete="off" value="'+v('etichetta')+'" placeholder="scegli dall\u2019elenco o scrivi (max 28 caratteri)" maxlength="28" style="width:100%;padding:9px;border:1px solid #cbd5e1;border-radius:7px;font-family:inherit;font-size:14px;box-sizing:border-box;">';
   h+='<datalist id="mz_etichetta_list">'+mzEtichetteSito(a).map(function(t){ return '<option value="'+mzEscA(t)+'">'; }).join('')+'</datalist>';
-  h+='<div style="font-size:11px;color:#94a3b8;margin:2px 0 4px;">Compare sulla foto dell\'auto nel sito, a sinistra. Tocca il campo per l\u2019elenco. Il \u201cRisparmi\u201d (a destra) e il Km 0 li mette il sito da solo: su un Km 0 si vede sempre \u201cKm 0\u201d al posto di questa etichetta. Vuota = IVA esposta se c\u2019\u00e8.</div>';
+  h+='<div style="font-size:11px;color:#94a3b8;margin:2px 0 4px;">Compare sulla foto dell\'auto nel sito, a sinistra. Tocca il campo per l\u2019elenco. Il \u201cRisparmi\u201d (a destra) e il Km 0 li mette il sito da solo: su un Km 0 si vede sempre \u201cKm 0\u201d al posto di questa etichetta. Vuota = IVA esposta se c\u2019\u00e8. \u00abNuovo arrivo\u00bb si toglie da sola dopo '+MZ_NUOVO_ARRIVO_GG+' giorni'+(mzENuovoArrivo(a&&a.etichetta)&&a.etichettaTs?(': su quest\u2019auto il '+new Date(mzNuovoArrivoFine(a)).toLocaleDateString('it-IT')):'')+'.</div>';
   /* ===== PROMO VINCOLATA =====
      Auto ferma da troppo: si pubblica a un prezzo piu' basso, ma quel prezzo
      vale solo con finanziamento, assicurazione e pacchetto manutenzione. Il
@@ -28516,6 +28974,11 @@ function mzSalva(){
   ['marca','modello','allestimento','targa','km','colore','alimentazione','cambio','cilindrata','potenza','telaio','dataImm','numero_interno','prezzoAcq','prezzoVen','listino','stato','note','dotazioni','etichetta','promoPrezzo','promoScad','promoCond','promoPacchetto','promoPacchettoAnni'].forEach(function(k){ if(k==='prezzoAcq' && !_canPrAcq) return; a[k]=g(k); });
   /* Scheda tecnica per il sito (facoltativa): si salva solo se il riquadro
      e' stato aperto, cosi' un salvataggio non cancella valori che non si vedono. */
+  (function(){ /* quando e' stata messa l'etichetta (serve a far scadere "Nuovo arrivo") */
+    var o=(typeof mzById==='function' && _mzId)?mzById(_mzId):null, nu=String(a.etichetta||'').trim();
+    if(!nu){ a.etichettaTs=null; return; }
+    a.etichettaTs=(o && String(o.etichetta||'').trim().toLowerCase()===nu.toLowerCase() && o.etichettaTs)?o.etichettaTs:Date.now();
+  })();
   if(document.getElementById('mz_tec_porte')) MZ_TEC_CAMPI.forEach(function(c){ a['tec_'+c[0]]=g('tec_'+c[0]); });
   if(document.getElementById('mz_descrizione')){ a.descrizione=g('descrizione'); var _dg=document.getElementById('mz_descrGen'); a.descrGen=!!(_dg&&_dg.checked); } ['marca','modello','allestimento','colore'].forEach(function(k){ if(a[k]) a[k]=String(a[k]).toUpperCase(); });
   a.estera=_mzEstera;
@@ -32803,38 +33266,78 @@ function gxHaEstensione(cv){ return gxGar24(cv) || !!(cv&&cv.garanziaMotore&&cv.
 function gxDd(t){ try{ return new Date(t).toLocaleDateString('it-IT'); }catch(e){ return ''; } }
 function gxAuto(cv){ var a=cv.autoSnapshot||{}; return String(((a.marca||'')+' '+(a.modello||'')).trim()||cv.autoDesc||'auto'); }
 function gxTarga(cv){ var a=cv.autoSnapshot||{}; return cv.nuovaTarga||a.targa||''; }
-function gxMailHtml(cv, fase, pr, scad, tok){
-  var nome=(typeof eaNomeBello==='function')?eaNomeBello((cv.cliente||{}).nome||''):((cv.cliente||{}).nome||'');
+/* 07/12/2026 (Davide): tono professionale, del Lei. Niente promemoria del
+   tagliando qui: prima si punta all'estensione; il tagliando ha la sua mail
+   30 giorni prima dell'anniversario del ritiro (gxCheckTagAuto). */
+function gxSaluto(cv){
+  var cl=cv.cliente||{}, bel=function(x){ return (typeof eaNomeBello==='function')?eaNomeBello(x||''):String(x||''); };
+  var az=String(cl.ragioneSociale||cl.azienda||'').trim();
+  if(az) return 'Spettabile '+az;
+  var n=(bel(cl.nome)+' '+bel(cl.cognome)).trim();
+  return n?('Gentile '+n):'Gentile Cliente';
+}
+function gxOggetto(cv, fase, ultimo){
+  var a=gxAuto(cv);
+  if(ultimo) return '\u23F0 Ultima possibilit\u00e0: estensione garanzia \u2013 '+a;
+  return fase==='scadenza' ? ('\u26A0\uFE0F Garanzia in scadenza \u2013 '+a) : ('Garanzia 24 mesi per la Sua '+a);
+}
+function gxMailHtml(cv, fase, pr, scad, tok, ultimo){
+  /* 07/12/2026 (Davide): subito una fascia rossa "GARANZIA IN SCADENZA",
+     poi il riepilogo in un riquadro e il pulsante. Niente tagliando qui. */
   var auto=gxAuto(cv), targa=gxTarga(cv);
   var link=GX_PAGINA+'?c='+encodeURIComponent(cv.id)+'&k='+encodeURIComponent(tok||'');
-  var E=docEsc;
-  var intro = fase==='scadenza'
-    ? '<p>tra circa due mesi finiscono i 12 mesi di garanzia della tua <b>'+E(auto)+'</b>'+(targa?(' ('+E(targa)+')'):'')+'. Puoi ancora prolungarla di altri 12 mesi.</p>'
-      +'<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:12px 14px;color:#92400e;font-size:14px;line-height:1.5;margin:0 0 6px;">\uD83D\uDD27 <b>Ricorda il tagliando da noi:</b> per mantenere la garanzia la manutenzione va fatta nella nostra officina. <b>Prenotalo prima del '+E(gxDd(gxConsTs(cv)+365*86400000))+'</b>, chiamando o scrivendo su WhatsApp allo 02 9181820.</div>'
-    : (cv.statoVendita==='consegnato'
-      ? '<p>grazie per aver scelto la tua <b>'+E(auto)+'</b>! Puoi ancora aggiungere <b>altri 12 mesi di garanzia</b>, per un totale di 24 mesi di tranquillit\u00e0.</p>'
-      : '<p>la tua <b>'+E(auto)+'</b> è quasi pronta! Prima della consegna puoi aggiungere <b>altri 12 mesi di garanzia</b>, per un totale di 24 mesi di tranquillità.</p>');
+  var E=docEsc, cons=gxConsTs(cv), autoT='<b>'+E(auto)+'</b>'+(targa?(' ('+E(targa)+')'):'');
+  var P='<p style="margin:0 0 12px;">';
+  var fascia, intro, bottone;
+  if(fase==='scadenza' && ultimo){
+    /* 07/12/2026: ultimo sollecito, 2 giorni prima della fine dei 12 mesi */
+    var fineU=cons?(cons+365*86400000):0;
+    fascia='<div style="background:#dc2626;border-radius:10px;padding:16px 14px;margin:0 0 16px;text-align:center;color:#ffffff;">'
+      +'<div style="font-size:24px;font-weight:900;letter-spacing:.5px;line-height:1.2;">\u23F0 ULTIMA POSSIBILIT\u00c0</div>'
+      +'<div style="font-size:15px;font-weight:700;margin-top:6px;">'+(fineU?('La garanzia della Sua auto scade il '+E(gxDd(fineU))):'La garanzia della Sua auto sta per scadere')+'</div>'
+      +'</div>';
+    intro=P+'Mancano pochi giorni alla scadenza della garanzia di 12 mesi della Sua '+autoT+'. <b>Dopo quella data non sar\u00e0 pi\u00f9 possibile estenderla.</b></p>'
+      +P+'\u00c8 l\u2019ultima occasione per prolungarla di <b>altri 12 mesi</b> alle condizioni riservate ai nostri clienti.</p>';
+    bottone='PROLUNGA LA GARANZIA ORA';
+  } else if(fase==='scadenza'){
+    var fine=cons?(cons+365*86400000):0;
+    fascia='<div style="background:#dc2626;border-radius:10px;padding:16px 14px;margin:0 0 16px;text-align:center;color:#ffffff;">'
+      +'<div style="font-size:24px;font-weight:900;letter-spacing:.5px;line-height:1.2;">⚠️ GARANZIA IN SCADENZA</div>'
+      +(fine?('<div style="font-size:15px;font-weight:700;margin-top:6px;">La garanzia della Sua auto scade il '+E(gxDd(fine))+'</div>'):'')
+      +'</div>';
+    intro=P+'La garanzia di 12 mesi della Sua '+autoT+' sta per terminare. Può prolungarla di <b>altri 12 mesi</b> alle condizioni riservate ai nostri clienti.</p>';
+    bottone='PROLUNGA LA GARANZIA ORA';
+  } else {
+    fascia='<div style="background:#1a4fa0;border-radius:10px;padding:16px 14px;margin:0 0 16px;text-align:center;color:#ffffff;">'
+      +'<div style="font-size:22px;font-weight:900;letter-spacing:.5px;line-height:1.2;">🛡️ 24 MESI DI GARANZIA</div>'
+      +'<div style="font-size:15px;font-weight:700;margin-top:6px;">Aggiunga 12 mesi alla garanzia della Sua auto</div>'
+      +'</div>';
+    intro=P+'Grazie per aver scelto Europa Auto per la Sua '+autoT+'. '+(cv.statoVendita==='consegnato'?'Può':'Prima della consegna può')+' estendere la garanzia di <b>altri 12 mesi</b>, per un totale di 24 mesi di copertura.</p>';
+    bottone='ATTIVA L’ESTENSIONE ORA';
+  }
   var li=function(t){ return '<li style="margin:5px 0;">'+t+'</li>'; };
-  var h='<p>Ciao '+E(nome)+',</p>'+intro
-    +'<div style="border:2px solid #1a4fa0;border-radius:14px;padding:18px;margin:16px 0;background:#f8fbff;">'
-      +'<div style="font-size:17px;font-weight:800;color:#1a4fa0;">🛡️ Garanzia Europa Auto 12 + 12 mesi</div>'
-      +'<div style="font-size:14px;color:#0f172a;margin-top:8px;line-height:1.55;">Copre il guasto più grave e costoso che può capitare a un’auto: la <b>rottura del motore</b>. Rifare un motore oggi pu\u00f2 costare anche <b>7.000\u20138.000 \u20ac</b> tra ricambi e manodopera (stima sui costi medi di mercato).</div>'
-      +'<div style="font-size:14px;font-weight:800;color:#0f172a;margin-top:14px;">Cosa copre: le parti interne del motore</div>'
-      +'<div style="font-size:14px;color:#0f172a;margin-top:4px;line-height:1.55;">Monoblocco (basamento) e testata, albero motore e alberi a camme, pistoni e segmenti, bielle e bronzine, valvole con sedi e guide, punterie e bilancieri.</div>'
-      +'<div style="font-size:14px;font-weight:800;color:#0f172a;margin-top:14px;">Perché è diversa dalle solite garanzie</div>'
-      +'<ul style="margin:6px 0 0;padding-left:18px;color:#0f172a;line-height:1.5;font-size:14px;">'
-        +li('<b>Un solo interlocutore: noi.</b> Niente compagnie esterne, niente call center, niente pratiche da rincorrere.')
-        +li('<b>Interveniamo noi</b>, nella nostra officina, sulla tua auto.')
-        +li('<b>La manutenzione la facciamo noi</b>: conosciamo la tua auto dal primo giorno.')
+  var tit=function(t){ return '<div style="font-size:14.5px;font-weight:800;color:#0f172a;margin-top:12px;">'+t+'</div>'; };
+  var h=P+E(gxSaluto(cv))+',</p>'+fascia+intro
+    +'<div style="border-left:5px solid #0f2f78;border-radius:10px;padding:16px 18px;margin:16px 0;background:#eef2f8;">'
+      +'<div style="font-size:17px;font-weight:800;color:#0f172a;">🛡️ Riepilogo: Garanzia Europa Auto 12 + 12 mesi</div>'
+      +tit('Cosa copre')
+      +'<ul style="margin:4px 0 0;padding-left:18px;color:#0f172a;line-height:1.5;font-size:14px;">'+li('Le parti interne del motore: monoblocco e testata, albero motore e alberi a camme, pistoni e segmenti, bielle e bronzine, valvole, punterie e bilancieri.')+'</ul>'
+      +tit('Perché è importante')
+      +'<ul style="margin:4px 0 0;padding-left:18px;color:#0f172a;line-height:1.5;font-size:14px;">'+li('Il rifacimento di un motore può costare anche <b>7.000–8.000 €</b> tra ricambi e manodopera (stima sui costi medi di mercato).')+'</ul>'
+      +tit('I vantaggi')
+      +'<ul style="margin:4px 0 0;padding-left:18px;color:#0f172a;line-height:1.5;font-size:14px;">'
+        +li('<b>Un unico interlocutore:</b> Europa Auto. Nessuna compagnia esterna, nessun call center.')
+        +li('<b>Interventi nella nostra officina</b>, direttamente sulla Sua auto.')
       +'</ul>'
-      +'<div style="font-size:12.5px;color:#64748b;margin-top:10px;line-height:1.5;"><b>Cosa non copre:</b> gli altri organi e componenti (per esempio alternatore, compressore, turbina), i problemi elettrici ed elettronici, spie e sensori. Le condizioni complete sono quelle riportate sul contratto.</div>'
+      +'<div style="font-size:12px;color:#64748b;margin-top:10px;line-height:1.5;">Esclusi gli altri organi e componenti (ad esempio alternatore, compressore, turbina), impianti elettrici ed elettronici, spie e sensori. Condizioni complete consultabili prima dell’attivazione.</div>'
       +'<div style="margin-top:14px;font-size:14px;color:#475569;">Prezzo di listino <s>'+fcEu(pr.listino)+' €</s></div>'
       +'<div style="font-size:30px;font-weight:900;color:#0f172a;line-height:1.1;">'+fcEu(pr.prezzo)+' € <span style="font-size:14px;font-weight:700;color:#16a34a;">'+E(pr.etichetta)+'</span></div>'
-      +'<div style="font-size:13px;color:#b45309;font-weight:700;margin-top:4px;">Prezzo riservato valido fino al '+E(gxDd(scad))+'</div>'
-      +'<div style="text-align:center;margin-top:16px;"><a href="'+link+'" style="display:inline-block;background:#1a4fa0;color:#fff;text-decoration:none;font-weight:800;padding:13px 26px;border-radius:10px;font-size:15px;">Attiva l’estensione</a></div>'
+      +'<div style="font-size:13px;color:#b45309;font-weight:700;margin-top:4px;">Condizione riservata valida fino al '+E(gxDd(scad))+'</div>'
+      +'<div style="text-align:center;margin-top:16px;"><a href="'+link+'" style="display:inline-block;background:#1a4fa0;color:#fff;text-decoration:none;font-weight:800;padding:14px 28px;border-radius:8px;font-size:15px;letter-spacing:.3px;">'+bottone+'</a></div>'
+      +'<div style="text-align:center;font-size:12px;color:#64748b;margin-top:8px;">Bastano pochi minuti: legga le condizioni, confermi e riceva i dati per il bonifico.</div>'
     +'</div>'
-    +'<p style="font-size:13px;color:#64748b;">Per qualsiasi domanda: 02 9181820, anche su WhatsApp.</p>'
-    +'<p>A presto!<br><b>Il team di Europa Auto</b></p>';
+    +'<p style="margin:0 0 12px;font-size:14px;color:#334155;">Per qualsiasi chiarimento: <b>02 9181820</b>, anche via WhatsApp.</p>'
+    +P+'Cordiali saluti,<br><b>Europa Auto S.r.l.</b><br><span style="color:#64748b;font-size:13px;">Paderno Dugnano (MI)</span></p>';
   return (typeof eaMailWrap==='function')?eaMailWrap(h):h;
 }
 function gxSalva(id, fn){
@@ -32844,22 +33347,24 @@ function gxSalva(id, fn){
   try{ if(typeof cvVendRender==='function') cvVendRender(); }catch(e){}
   return l[k];
 }
-function gxInvia(cv, fase, cb){
+function gxInvia(cv, fase, cb, opz){
+  opz=opz||{};
   var em=String((cv.cliente&&cv.cliente.email)||'').trim();
   if(!/.+@.+\..+/.test(em)){ cb&&cb('manca l’email del cliente'); return; }
   var pr=gxPrezzi(fase); if(!(pr.listino>0)){ cb&&cb('manca il costo della garanzia 24 mesi in Parametri'); return; }
-  var scad=Date.now()+pr.giorni*86400000;
+  var scad=opz.scad||(Date.now()+pr.giorni*86400000);
   var tok=''; try{ var _a=new Uint8Array(12); crypto.getRandomValues(_a); tok=Array.prototype.map.call(_a,function(x){ return ('0'+x.toString(16)).slice(-2); }).join(''); }catch(e){ tok=String(Math.random()).slice(2)+String(Date.now()); }
-  var _chiave='gx:'+cv.id+':'+fase;
+  var _chiave='gx:'+cv.id+':'+fase+(opz.ultimo?':ultimo':'');
   eaPrenotaInvio(_chiave, function(ok){
   if(!ok){ cb&&cb(null, 'gia_inviata'); return; }
-  eaInviaMessaggio({ to:em, subject:(fase==='scadenza'?'🛡️ La garanzia della tua auto sta per scadere: prolungala':'🛡️ Aggiungi 12 mesi di garanzia alla tua nuova auto'), html:gxMailHtml(cv, fase, pr, scad, tok) })
+  eaInviaMessaggio({ to:em, subject:gxOggetto(cv, fase, opz.ultimo), html:gxMailHtml(cv, fase, pr, scad, tok, opz.ultimo) })
     .then(function(r){
       if(r && r.error){ eaLiberaInvio(_chiave); cb&&cb('errore invio: '+String(r.error).slice(0,80)); return; }
       var nome=cvNomeCliente(cv.cliente||{})||'cliente';
       gxSalva(cv.id, function(g, x){
+        if(opz.ultimo){ g[fase+'Prima']=Object.assign({}, g[fase]||{}); g.ultimo={ ts:Date.now(), email:em }; }
         g[fase]=Object.assign(g[fase]||{}, { ts:Date.now(), email:em, prezzo:pr.prezzo, listino:pr.listino, scadenza:scad, tok:tok });
-        x.automazioniLog=(x.automazioniLog||[]).concat([{ ts:Date.now(), tipo:'gar_ext_'+fase, via:'mail', esito:'inviata a '+em+' ('+pr.prezzo+' €)' }]).slice(-20);
+        x.automazioniLog=(x.automazioniLog||[]).concat([{ ts:Date.now(), tipo:(opz.ultimo?'gar_ext_ultimo':'gar_ext_'+fase), via:'mail', esito:'inviata a '+em+' ('+pr.prezzo+' €)' }]).slice(-20);
       });
       try{ notifPush('Offerta estensione garanzia 24 mesi inviata a '+nome, '🛡️', {tipo:'auto', refId:cv.id, ruoli:['admin','staff','manager']}); }catch(e){}
       cb&&cb(null);
@@ -32891,20 +33396,31 @@ function gxSimulaAccendi(){ gxSimulaImposta(true); try{ crmTab('automazioni'); }
 /* Stesse regole di gxControlla e gxCheckTagAuto, ma solo in lettura */
 var GX_ANT_FUTURO=120;   /* l'anteprima guarda avanti 4 mesi */
 function gxAnteprima(){
-  var out={ manda:[], chiedi:[], esclusi:[], prossimi:[] }, now=Date.now();
+  var out={ manda:[], chiedi:[], esclusi:[], prossimi:[], bloccate:[] }, now=Date.now();
   var PRIMA=['in_attesa_pagamento','in_attesa_delibera','in_attesa_immatricolazione','da_consegnare'];
   (cvLoad()||[]).forEach(function(cv){
     if(!gxEContratto(cv) || cv.annullato || cv.deleted || (typeof eaCvTest==='function' && eaCvTest(cv))) return;
     var g=cv.garExt||{}, em=String((cv.cliente&&cv.cliente.email)||'').trim(), km=gxKm(cv);
     var base={ cv:cv, email:em, km:km, prov:'' };
     /* promemoria tagliando dell'estensione pagata */
-    if(g.pagataTs && cv.consegnatoTs){
-      gxTagPiano(cv).forEach(function(x){ var q=(g.tagAuto||{})[x.k]; if(q && (q.inviatoTs||q.saltato)) return; if(x.data>cvTagOggiIso()) return;
+    if(gxTagIdoneo(cv) && gxConsTs(cv)){
+      gxTagPiano(cv).forEach(function(x){ var q=(g.tagAuto||{})[x.k]; if(q && (q.inviatoTs||q.saltato)) return;
+        if(x.data>cvTagOggiIso()){ var dT=Date.parse(x.data+'T09:00:00'); if(dT-now<=GX_ANT_FUTURO*86400000) out.prossimi.push(Object.assign({}, base, { fase:'tag', k:x.k, da:dT, tag:true })); return; }
         var man=gxTagManuale(cv, x.da, x.a);
-        if(man) out.esclusi.push(Object.assign({}, base, { fase:'tag', motivo:'promemoria tagliando '+x.mesi+' mesi: c\u2019\u00e8 gi\u00e0 quello a mano del '+man.data.split('-').reverse().join('/') }));
-        else out.manda.push(Object.assign({}, base, { fase:'tag', titolo:'Promemoria tagliando ('+x.mesi+' mesi dal ritiro)', motivo:em?'':'manca l\u2019email' })); });
+        if(man) out.esclusi.push(Object.assign({}, base, { fase:'tag', k:x.k, motivo:'promemoria tagliando '+x.mesi+' mesi: c\u2019\u00e8 gi\u00e0 quello a mano del '+man.data.split('-').reverse().join('/') }));
+        else out.manda.push(Object.assign({}, base, { fase:'tag', k:x.k, titolo:'Promemoria tagliando (30 giorni prima dell\u2019anniversario del ritiro'+(g.pagataTs?'':', estensione non attivata')+')', motivo:em?'':'manca l\u2019email' })); });
     }
     if(gxHaEstensione(cv)) return;
+    /* ultimo sollecito */
+    if(g.scadenza && g.scadenza.ts && !g.ultimo && !g.ultimoTent && gxConsTs(cv)){
+      var fU=gxConsTs(cv)+365*86400000, dU=fU-GX_ULTIMO_GG*86400000;
+      if(now<fU){
+        var infU=Object.assign({}, base, { fase:'ultimo', fine:fU, cons:gxConsTs(cv), stimata:gxConsStimata(cv), prov:gxProvincia(cv) });
+        if(now>=dU){ infU.titolo='Ultimo sollecito: ultima possibilit\u00e0 di estendere la garanzia'; infU.motivo=em?'':'manca l\u2019email'; out.manda.push(infU); }
+        else if(dU-now<=GX_ANT_FUTURO*86400000){ infU.da=dU; infU.ultimo=true; out.prossimi.push(infU); }
+      }
+      return;
+    }
     /* 1b) nuovo contratto senza finanziamento: te lo chiedo 5 giorni dopo */
     if(gxVendIdonea(cv) && !(g.vendita&&g.vendita.decisa) && PRIMA.concat(['consegnato']).indexOf(cv.statoVendita)>=0){
       var q=gxVendQuando(cv), inf=Object.assign({}, base, { fase:'delibera' });
@@ -32934,6 +33450,11 @@ function gxAnteprima(){
       else { info.titolo='Offerta prima della scadenza: te la chiederei'; info.motivo=info.prov?('provincia '+info.prov+', fuori zona'):'provincia non indicata'; out.chiedi.push(info); }
     }
   });
+  /* le mail bloccate escono dagli elenchi e vanno in "Bloccate" */
+  ['manda','chiedi','esclusi','prossimi'].forEach(function(n){ out[n]=out[n].filter(function(x){ if(x.fase && gxBloccato(x.cv, gxChiaveMail(x))){ out.bloccate.push(x); return false; } return true; }); });
+  (cvLoad()||[]).forEach(function(cv){ var b=cv&&cv.garExt&&cv.garExt.blocchi; if(!b) return; Object.keys(b).forEach(function(k){
+    if(out.bloccate.some(function(x){ return x.cv.id===cv.id && gxChiaveMail(x)===k; })) return;
+    out.bloccate.push({ cv:cv, fase:(k.indexOf('tag_')===0?'tag':k), k:(k.indexOf('tag_')===0?k.slice(4):undefined), email:String((cv.cliente&&cv.cliente.email)||''), km:gxKm(cv), prov:'' }); }); });
   out.prossimi.sort(function(a,b){ return a.da-b.da; });
   return out;
 }
@@ -33004,11 +33525,12 @@ function gxMandaComunque(cvId, fase){
     try{ if(_crmTab==='automazioni') crmTab('automazioni'); }catch(e){}
   });
 }
-function gxAnteprimaMail(cvId, fase){
+function gxAnteprimaMail(cvId, fase, k){
   var cv=cvLoad().filter(function(x){ return x.id===cvId; })[0]; if(!cv) return;
   var html, ogg;
-  if(fase==='tag'){ html=cvTagMailHtml(cv); ogg='\uD83D\uDD27 \u00c8 ora del tagliando della tua auto'; }
-  else { var pr=gxPrezzi(fase); html=gxMailHtml(cv, fase, pr, Date.now()+pr.giorni*86400000, 'anteprima'); ogg=(fase==='scadenza'?'\uD83D\uDEE1\uFE0F La garanzia della tua auto sta per scadere: prolungala':'\uD83D\uDEE1\uFE0F Aggiungi 12 mesi di garanzia alla tua nuova auto'); }
+  if(fase==='tag'){ html=gxTagMailHtml(cv); ogg='Promemoria tagliando \u2013 '+gxAuto(cv); }
+  else if(fase==='ultimo'){ var prU=gxPrezzi('scadenza'); html=gxMailHtml(cv, 'scadenza', prU, gxConsTs(cv)+365*86400000, 'anteprima', true); ogg=gxOggetto(cv, 'scadenza', true); }
+  else { var pr=gxPrezzi(fase); html=gxMailHtml(cv, fase, pr, Date.now()+pr.giorni*86400000, 'anteprima'); ogg=gxOggetto(cv, fase); }
   var m=document.getElementById('gx-ant-mail'); if(m) m.remove();
   m=document.createElement('div'); m.id='gx-ant-mail';
   m.style.cssText='position:fixed;inset:0;z-index:100096;background:rgba(15,23,42,.6);display:flex;align-items:flex-start;justify-content:center;padding:4vh 10px;overflow:auto;';
@@ -33024,15 +33546,21 @@ function gxAnteprimaMail(cvId, fase){
 function gxAnteprimaHtml(){
   if(!(typeof getCurrentRole==='function' && getCurrentRole()==='admin')) return '';
   var E=cvEsc, a=gxAnteprima(), sim=gxSimula();
-  var riga=function(x, col, escl){
+  var btn='padding:6px 10px;border-radius:7px;font-family:inherit;font-weight:700;font-size:12px;cursor:pointer;white-space:nowrap;';
+  var riga=function(x, col, escl, bloccata){
     var cv=x.cv, fine=x.fine?((x.cons?(' \u00b7 consegnata il '+gxDd(x.cons)+(x.stimata?' <b style="color:#b45309;">(stimata: data contratto)</b>':'')):'')+' \u00b7 scade il '+gxDd(x.fine)):'';
-    var pr=(x.fase==='tag'||escl)?'':(' \u00b7 '+fcEu(gxPrezzi(x.fase).prezzo)+' \u20ac');
+    var pr=(x.fase==='tag'||escl)?'':(' \u00b7 '+fcEu(gxPrezzi(x.fase==='ultimo'?'scadenza':x.fase).prezzo)+' \u20ac');
     return '<div style="display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid '+col+';font-size:12.5px;">'
       +'<span style="flex:1;min-width:0;"><b>'+E(cvNomeCliente(cv.cliente||{})||'')+'</b> \u00b7 '+E(gxAuto(cv))+(gxTarga(cv)?(' '+E(gxTarga(cv))):'')
       +'<br><span style="color:#64748b;">'+(x.titolo?E(x.titolo)+' \u00b7 ':'')+(x.km!=null?(x.km.toLocaleString('it-IT')+' km'):'km ?')+' \u00b7 '+(x.prov?('prov. '+E(x.prov)):'prov. ?')+fine+pr+' \u00b7 '+(x.email?E(x.email):'<b style="color:#dc2626;">senza email</b>')+'</span>'
       +(x.motivo?('<br><span style="color:#b45309;font-weight:700;">'+E(x.motivo)+'</span>'):'')+'</span>'
-      +(x.fase && x.email && escl?('<button onclick="gxMandaComunque(\''+cv.id+'\',\''+x.fase+'\')" title="Esclusa dalle regole automatiche: la mandi tu" style="padding:6px 10px;border-radius:7px;border:1px solid #86efac;background:#f0fdf4;color:#166534;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;white-space:nowrap;margin-right:6px;">Manda comunque</button><button onclick="gxAnteprimaMail(\''+cv.id+'\',\''+x.fase+'\')" style="padding:6px 10px;border-radius:7px;border:1px solid #cbd5e1;background:#fff;color:#1a4fa0;font-family:inherit;font-weight:700;font-size:12px;cursor:pointer;white-space:nowrap;">Vedi la mail</button>'):'')
-      +(x.fase && x.email && !escl?('<button onclick="gxAnteprimaMail(\''+cv.id+'\',\''+x.fase+'\')" style="padding:6px 10px;border-radius:7px;border:1px solid #cbd5e1;background:#fff;color:#1a4fa0;font-family:inherit;font-weight:700;font-size:12px;cursor:pointer;white-space:nowrap;">Vedi la mail</button>'):'')
+      +'<span style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">'
+      +(x.fase && x.email && escl && !bloccata && x.fase!=='tag'?('<button onclick="gxMandaComunque(\''+cv.id+'\',\''+(x.fase==='ultimo'?'scadenza':x.fase)+'\')" title="Esclusa dalle regole automatiche: la mandi tu" style="'+btn+'border:1px solid #86efac;background:#f0fdf4;color:#166534;">Manda comunque</button>'):'')
+      +(x.fase?('<button onclick="gxAnteprimaMail(\''+cv.id+'\',\''+x.fase+'\',\''+(x.k||'')+'\')" style="'+btn+'border:1px solid #cbd5e1;background:#fff;color:#1a4fa0;">Vedi la mail</button>'):'')
+      +(x.fase?(bloccata
+          ?('<button onclick="gxBlocca(\''+cv.id+'\',\''+gxChiaveMail(x)+'\',false)" style="'+btn+'border:1px solid #86efac;background:#fff;color:#166534;">Sblocca</button>')
+          :('<button onclick="gxBlocca(\''+cv.id+'\',\''+gxChiaveMail(x)+'\',true)" title="Non mandare questa mail a questo cliente" style="'+btn+'border:1px solid #fecaca;background:#fff;color:#dc2626;">\uD83D\uDEAB Blocca</button>')):'')
+      +'</span>'
       +'</div>';
   };
   var h='<div style="background:'+(sim?'#eef4ff':'#f0fdf4')+';border:2px solid '+(sim?'#1a4fa0':'#16a34a')+';border-radius:16px;padding:18px;margin-bottom:14px;">'
@@ -33050,12 +33578,40 @@ function gxAnteprimaHtml(){
     var _km=function(x){ return x.km==null?'km non indicati: esclusa':(x.km>=GX_KM_MAX?'oltre 50.000 km: esclusa':''); };
     h+='<details open style="margin-top:12px;"><summary style="font-weight:800;font-size:13px;cursor:pointer;">In arrivo nei prossimi 4 mesi ('+a.prossimi.length+')</summary>'
       +'<div style="font-size:12px;color:#64748b;margin:4px 0;">Auto consegnate tra circa 10 e 14 mesi fa: la mail partirebbe nel giorno indicato. \u00abVedi la mail\u00bb ti mostra gi\u00e0 quella che riceverebbero.</div>'
-      +a.prossimi.map(function(x){ var ko=_km(x); x=Object.assign({},x,{ titolo:(x.fase==='delibera'?('vendita senza finanziamento: te la chiedo il '+gxDd(x.da)):('partirebbe il '+gxDd(x.da)+(ko?'':(gxZonaAuto(x.cv)?' \u00b7 da sola':' \u00b7 te la chiedo')))), motivo:ko||(x.email?'':'manca l\u2019email') }); return riga(x,'#e2e8f0',!!ko); }).join('')+'</details>';
+      +a.prossimi.map(function(x){ var ko=_km(x); x=Object.assign({},x,{ titolo:(x.fase==='tag'?('promemoria tagliando il '+gxDd(x.da)):x.fase==='ultimo'?('ultimo sollecito il '+gxDd(x.da)):x.fase==='delibera'?('vendita senza finanziamento: te la chiedo il '+gxDd(x.da)):('partirebbe il '+gxDd(x.da)+(ko?'':(gxZonaAuto(x.cv)?' \u00b7 da sola':' \u00b7 te la chiedo')))), motivo:(x.fase==='tag'||x.fase==='ultimo')?(x.email?'':'manca l\u2019email'):(ko||(x.email?'':'manca l\u2019email')) }); return riga(x,'#e2e8f0',(x.fase==='tag'||x.fase==='ultimo')?false:!!ko); }).join('')+'</details>';
+  }
+  if(a.bloccate.length){
+    h+='<details style="margin-top:12px;"><summary style="font-weight:800;font-size:13px;cursor:pointer;">\uD83D\uDEAB Bloccate da te ('+a.bloccate.length+')</summary>'
+      +a.bloccate.map(function(x){ x=Object.assign({},x,{ titolo:'bloccata: '+(GX_NOMI_MAIL[gxChiaveMail(x)]||x.fase) }); return riga(x,'#fecaca',false,true); }).join('')+'</details>';
   }
   h+='<details style="margin-top:12px;" ontoggle="if(this.open) gxDiagAggiorna()"><summary style="font-weight:800;font-size:13px;cursor:pointer;">\uD83D\uDD0E Non vedi un\u2019auto? Controlla un periodo</summary><div id="gx-diag" style="margin-top:4px;"></div></details>';
   return h+'</div>';
 }
 /* Controllo periodico (gestionale dell'amministratore, orario d'apertura) */
+/* ===== BLOCCARE UNA SINGOLA MAIL (07/12/2026, Davide) =====
+   In Automazioni ogni mail (offerta dopo la delibera o la vendita, offerta a
+   60 giorni, ultimo sollecito, promemoria tagliando) si puo' bloccare per
+   quel cliente. cv.garExt.blocchi = { delibera, scadenza, ultimo,
+   tag_m11, tag_m23 : {ts,da} }. Bloccata non parte e non viene chiesta. */
+function gxChiaveMail(x){ return x.fase==='tag' ? ('tag_'+(x.k||'m11')) : x.fase; }
+function gxBloccato(cv, k){ return !!(cv && cv.garExt && cv.garExt.blocchi && cv.garExt.blocchi[k]); }
+var GX_NOMI_MAIL={ delibera:'offerta ai nuovi clienti', scadenza:'offerta a 60 giorni dalla scadenza', ultimo:'ultimo sollecito', tag_m11:'promemoria tagliando (1\u00b0 anno)', tag_m23:'promemoria tagliando (2\u00b0 anno)' };
+function gxBlocca(cvId, k, on){
+  var cv=cvLoad().filter(function(x){ return x.id===cvId; })[0]; if(!cv) return;
+  var nm=GX_NOMI_MAIL[k]||k, cl=cvNomeCliente(cv.cliente||{})||'';
+  if(on && !confirm('Blocco la mail \u00ab'+nm+'\u00bb per '+cl+'?\nNon partir\u00e0 e non te la chieder\u00f2 pi\u00f9. Puoi sbloccarla quando vuoi.')) return;
+  gxSalva(cvId, function(g, x){ g.blocchi=g.blocchi||{}; if(on) g.blocchi[k]={ ts:Date.now(), da:((typeof _currentUserEmail!=='undefined'&&_currentUserEmail)||'') }; else delete g.blocchi[k];
+    x.automazioniLog=(x.automazioniLog||[]).concat([{ ts:Date.now(), tipo:'gar_ext_blocco', via:'gestionale', esito:(on?'bloccata: ':'sbloccata: ')+nm }]).slice(-20); });
+  try{ if(_crmTab==='automazioni') crmTab('automazioni'); }catch(e){}
+  try{ if(document.getElementById('gx-pop')) gxPopup(true); }catch(e){}
+  if(typeof tcToastNew==='function') tcToastNew((on?'\uD83D\uDEAB Bloccata: ':'\u2705 Sbloccata: ')+nm+' \u00b7 '+cl, true);
+}
+var GX_ULTIMO_GG=2;
+function gxUltimoDovuto(cv, now){
+  var g=cv&&cv.garExt; if(!g || !g.scadenza || !g.scadenza.ts || g.pagataTs || g.accettazione || g.ultimo || g.ultimoTent || gxBloccato(cv,'ultimo')) return false;
+  var c=gxConsTs(cv); if(!c) return false; var fine=c+365*86400000;
+  return now>=fine-GX_ULTIMO_GG*86400000 && now<fine;
+}
 function gxControlla(){
   try{
     if(gxSimula()) return;   /* anteprima: non parte niente, si guarda in Automazioni */
@@ -33068,13 +33624,13 @@ function gxControlla(){
       if(gxHaEstensione(cv)) continue;
       var g=cv.garExt||{};
       /* 1) delibera confermata, prima della consegna */
-      if(gxIdonea(cv,'delibera') && PRIMA.indexOf(cv.statoVendita)>=0 && cv.finDelibera && cv.finDelibera.confermata && !g.delibera && !g.tentDel){
+      if(gxIdonea(cv,'delibera') && PRIMA.indexOf(cv.statoVendita)>=0 && cv.finDelibera && cv.finDelibera.confermata && !g.delibera && !g.tentDel && !gxBloccato(cv,'delibera')){
         g.tentDel=now; cv.garExt=g; cv.updatedAt=now; cvSave(list);
         (function(x){ gxInvia(x, 'delibera', function(err){ if(err){ gxSalva(x.id, function(gg){ gg.delibera={ ts:Date.now(), errore:err }; }); try{ notifPush('Offerta garanzia 24 mesi NON inviata a '+(cvNomeCliente(x.cliente||{})||'')+': '+err, '🛡️', {tipo:'auto', refId:x.id, ruoli:['admin']}); }catch(e){} } }); })(cv);
         return;   /* una al giro */
       }
       /* 3) 60 giorni prima della scadenza dei 12 mesi: si CHIEDE all'amministratore */
-      if(gxIdonea(cv,'scadenza') && gxConsegnato(cv) && gxConsTs(cv) && !g.scadenza){
+      if(gxIdonea(cv,'scadenza') && gxConsegnato(cv) && gxConsTs(cv) && !g.scadenza && !gxBloccato(cv,'scadenza')){
         var fine=gxConsTs(cv) + 365*86400000;
         if(now>=fine-60*86400000 && now<fine){
           if(gxZonaAuto(cv)){
@@ -33089,6 +33645,13 @@ function gxControlla(){
           try{ notifPush('Garanzia 12 mesi in scadenza il '+gxDd(fine)+' per '+(cvNomeCliente(cv.cliente||{})||'')+': mando l’offerta di estensione? (CRM › Automazioni)', '🛡️', {tipo:'auto', refId:cv.id, ruoli:['admin']}); }catch(e){}
           return;
         }
+      }
+      /* 4) ultimo sollecito: 2 giorni prima della fine dei 12 mesi, a chi ha
+            ricevuto l'offerta e non l'ha attivata (07/12/2026, Davide) */
+      if(gxUltimoDovuto(cv, now)){
+        g.ultimoTent=now; cv.garExt=g; cv.updatedAt=now; cvSave(list);
+        (function(x){ gxInvia(x, 'scadenza', function(err){ if(err){ gxSalva(x.id, function(gg){ gg.ultimo={ errore:err, ts:Date.now() }; }); try{ notifPush('Ultimo sollecito garanzia NON inviato a '+(cvNomeCliente(x.cliente||{})||'')+': '+err, '\u23F0', {tipo:'auto', refId:x.id, ruoli:['admin']}); }catch(e){} } }, { ultimo:true, scad:gxConsTs(x)+365*86400000 }); })(cv);
+        return;
       }
     }
   }catch(e){ console.warn('gxControlla', e); }
@@ -33107,7 +33670,7 @@ try{ setInterval(gxControlla, 90000); setTimeout(gxControlla, 20000); }catch(e){
 var GX_VEND_GG=5, GX_VEND_RIMANDA_GG=3;
 function gxVendIdonea(cv){
   if(!gxEContratto(cv) || cv.annullato || cv.deleted || (typeof eaCvTest==='function' && eaCvTest(cv))) return false;
-  if(!gxIdonea(cv,'delibera') || gxHaEstensione(cv)) return false;
+  if(!gxIdonea(cv,'delibera') || gxHaEstensione(cv) || gxBloccato(cv,'delibera')) return false;
   if((typeof cvHaFinanziamento==='function' && cvHaFinanziamento(cv)) || cv.finDelibera) return false;
   var g=cv.garExt||{}; if(g.delibera || g.tentDel) return false;
   return true;
@@ -33141,7 +33704,7 @@ function gxVendAvvisa(){
 try{ setInterval(gxVendAvvisa, 90000); setTimeout(gxVendAvvisa, 22000); }catch(e){}
 function gxDaApprovare(){
   var out=[];
-  try{ (cvLoad()||[]).forEach(function(cv){ var g=cv&&cv.garExt; if(g && g.scadenza && g.scadenza.chiestaTs && !g.scadenza.decisa && !gxHaEstensione(cv)) out.push(cv); }); }catch(e){}
+  try{ (cvLoad()||[]).forEach(function(cv){ var g=cv&&cv.garExt; if(g && g.scadenza && g.scadenza.chiestaTs && !g.scadenza.decisa && !gxHaEstensione(cv) && !gxBloccato(cv,'scadenza')) out.push(cv); }); }catch(e){}
   return out;
 }
 function gxPopup(forza){
@@ -33296,23 +33859,24 @@ function gxPagamentoFatto2(cvId, importo, modo, dove, mandaMail){
 function gxMailPagamento(cv, importo, modo, soloCliente){
   var E=cvEsc, nome=cvNomeCliente(cv.cliente||{})||'', auto=gxAuto(cv), targa=gxTarga(cv);
   var periodo=gxConsTs(cv)
-    ? ('dal <b>'+gxDd(gxConsTs(cv)+365*86400000)+'</b> al <b>'+gxDd(gxConsTs(cv)+730*86400000)+'</b>, cio\u00e8 dal 13\u00b0 al 24\u00b0 mese dalla consegna')
-    : 'per <b>24 mesi dalla consegna</b> dell\u2019auto (12 di garanzia standard + 12 di estensione)';
+    ? ('dal <b>'+gxDd(gxConsTs(cv)+365*86400000)+'</b> al <b>'+gxDd(gxConsTs(cv)+730*86400000)+'</b> (dal 13\u00b0 al 24\u00b0 mese dalla consegna)')
+    : 'per <b>24 mesi dalla consegna</b> del veicolo (12 mesi di garanzia contrattuale e 12 mesi di estensione)';
   var em=String((cv.cliente&&cv.cliente.email)||'').trim();
   if(/.+@.+\..+/.test(em)){
-    var hc='<p>Ciao '+E((cv.cliente&&cv.cliente.nome)||'')+',</p>'
-      +'<p>abbiamo ricevuto il tuo pagamento di <b>'+fcEu(importo)+' \u20ac</b> ('+E(gxModoEt(modo))+'): <b>l\u2019estensione di garanzia della tua '+E(auto)+(targa?(' ('+E(targa)+')'):'')+' \u00e8 attiva</b>.</p>'
-      +'<p>La copertura sugli organi interni del motore vale '+periodo+', con le condizioni che hai firmato.</p>'
-      +'<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:12px 14px;color:#92400e;font-size:14px;line-height:1.5;">\uD83D\uDD27 Per mantenerla attiva i tagliandi vanno fatti da noi, nei tempi previsti dal costruttore. Per prenotare chiama o scrivi su WhatsApp allo 02 9181820.</div>'
-      +'<p>Grazie per la fiducia!<br><b>Il team di Europa Auto</b></p>';
-    try{ eaInviaMessaggio({ to:em, subject:'\u2705 Pagamento ricevuto: la tua estensione di garanzia \u00e8 attiva', html:(typeof eaMailWrap==='function')?eaMailWrap(hc):hc }); }catch(e){}
+    var hc='<p style="margin:0 0 12px;">'+E(gxSaluto(cv))+',</p>'
+      +'<p style="margin:0 0 12px;">Le confermiamo di aver ricevuto il pagamento di <b>'+fcEu(importo)+' \u20ac</b> ('+E(gxModoEt(modo))+'). <b>L\u2019estensione di garanzia della Sua '+E(auto)+(targa?(' (targa '+E(targa)+')'):'')+' \u00e8 attiva.</b></p>'
+      +'<p style="margin:0 0 12px;">La copertura sulle parti interne del motore \u00e8 valida '+periodo+', secondo le condizioni da Lei sottoscritte.</p>'
+      +'<p style="margin:0 0 12px;">Per mantenere valida la garanzia, la manutenzione periodica deve essere eseguita presso la nostra officina nei tempi previsti dal costruttore: Le invieremo un promemoria in prossimit\u00e0 di ogni tagliando.</p>'
+      +'<p style="margin:0 0 12px;">Restiamo a disposizione al numero <b>02 9181820</b>, anche via WhatsApp.</p>'
+      +'<p style="margin:0 0 12px;">La ringraziamo per la fiducia.<br>Cordiali saluti,<br><b>Europa Auto S.r.l.</b></p>';
+    try{ eaInviaMessaggio({ to:em, subject:'Estensione di garanzia attiva \u2013 '+auto, html:(typeof eaMailWrap==='function')?eaMailWrap(hc):hc }); }catch(e){}
   }
-  var hi='<p><b>Pagamento estensione di garanzia confermato</b></p>'
-    +'<p>Cliente: <b>'+E(nome)+'</b><br>Auto: '+E(auto)+' '+E(targa)+'<br>Importo: <b>'+fcEu(importo)+' \u20ac</b><br>Pagamento: <b>'+E(gxModoEt(modo))+'</b><br>'
+  var hi='<p style="margin:0 0 12px;"><b>Pagamento estensione di garanzia confermato</b></p>'
+    +'<p style="margin:0 0 12px;">Cliente: <b>'+E(nome)+'</b><br>Auto: '+E(auto)+' '+E(targa)+'<br>Importo: <b>'+fcEu(importo)+' \u20ac</b><br>Pagamento: <b>'+E(gxModoEt(modo))+'</b><br>'
     +'Registrato su: '+(cv.statoVendita==='consegnato'?'intervento nella scheda del cliente (auto gi\u00e0 consegnata)':'contratto (auto non ancora consegnata)')+'<br>'
     +'Confermato da: '+E((typeof _currentUserEmail!=='undefined'&&_currentUserEmail)||'')+' il '+new Date().toLocaleString('it-IT')+'<br>'
     +'Venduta per mail: nessuna provvigione al venditore.</p>'
-    +(em?('<p>Al cliente ('+E(em)+') \u00e8 arrivata la conferma che l\u2019estensione \u00e8 attiva.</p>'):'<p>\u26a0 Il cliente non ha email: avvisalo tu.</p>');
+    +(em?('<p style="margin:0 0 12px;">Al cliente ('+E(em)+') \u00e8 arrivata la conferma che l\u2019estensione \u00e8 attiva.</p>'):'<p style="margin:0 0 12px;">\u26a0 Il cliente non ha email: avvisalo tu.</p>');
   if(!soloCliente) GX_MAIL_INTERNE.forEach(function(to){ try{ eaInviaMessaggio({ to:to, subject:'\uD83D\uDCB3 Estensione garanzia pagata \u2014 '+(targa||nome), html:(typeof eaMailWrap==='function')?eaMailWrap(hi):hi }); }catch(e){} });
 }
 /* riquadro sulle schede NON consegnate */
@@ -33480,14 +34044,38 @@ function gxTagManuale(cv, daIso, aIso){
   for(var i=0;i<l.length;i++){ if(l[i].data>=daIso && l[i].data<aIso) return l[i]; }
   return null;
 }
+/* 07/12/2026 (Davide): il promemoria del tagliando parte 30 giorni prima
+   dell'anniversario del ritiro. Il primo (fine 1° anno) va a chi ha
+   l'estensione E a chi ha ricevuto l'offerta ma non l'ha attivata; il
+   secondo (fine 2° anno) solo a chi ha l'estensione. */
+var GX_TAG_GG_PRIMA=30;
 function gxTagPiano(cv){
-  if(!cv || !cv.consegnatoTs) return [];
-  return GX_TAG_MESI.map(function(m){
-    var anno=Math.floor((m+1)/12)-1;   /* 11 -> primo anno, 23 -> secondo */
-    return { k:'m'+m, mesi:m, data:gxIso(gxAddMesi(+cv.consegnatoTs, m)),
-      da:gxIso(gxAddMesi(+cv.consegnatoTs, anno*12)), a:gxIso(gxAddMesi(+cv.consegnatoTs, (anno+1)*12)) };
+  var c=gxConsTs(cv); if(!cv || !c) return [];
+  var g=cv.garExt||{}, out=[];
+  [1,2].forEach(function(anno){
+    if(anno===2 && !g.pagataTs) return;
+    var ann=gxAddMesi(c, anno*12).getTime(), d=new Date(ann-GX_TAG_GG_PRIMA*86400000);
+    out.push({ k:'m'+(anno*12-1), mesi:anno*12-1, data:gxIso(d), da:gxIso(gxAddMesi(c,(anno-1)*12)), a:gxIso(gxAddMesi(c, anno*12)) });
   });
+  return out;
 }
+/* promemoria tagliando automatico: stesso tono professionale dell'offerta */
+function gxTagMailHtml(cv){
+  var E=docEsc, auto=gxAuto(cv), targa=gxTarga(cv), c=gxConsTs(cv), g=cv.garExt||{};
+  var ann=c?gxAddMesi(c, 12).getTime():0;
+  if(c && Date.now()>ann) ann=gxAddMesi(c, 24).getTime();
+  var h='<p style="margin:0 0 12px;">'+E(gxSaluto(cv))+',</p>'
+    +'<p style="margin:0 0 12px;">Le ricordiamo che si avvicina il momento del <b>tagliando</b> della Sua <b>'+E(auto)+'</b>'+(targa?(' (targa '+E(targa)+')'):'')+(c?(', ritirata presso Europa Auto il '+E(gxDd(c))):'')+'.</p>'
+    +'<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:16px 18px;margin:16px 0;">'
+      +'<div style="font-size:16px;font-weight:800;color:#1a4fa0;margin-bottom:6px;">Prenoti il tagliando'+(ann?(' entro il '+E(gxDd(ann))):'')+'</div>'
+      +'<div style="font-size:14.5px;color:#0f172a;line-height:1.55;">Può contattarci al numero <b>02 9181820</b>, anche via WhatsApp: concorderemo insieme la data più comoda.</div>'
+    +'</div>'
+    +(g.pagataTs?'<p style="margin:0 0 12px;">Le ricordiamo che, per mantenere valida l\u2019estensione di garanzia, la manutenzione periodica deve essere eseguita presso la nostra officina nei tempi previsti dal costruttore.</p>'
+      :'<p style="margin:0 0 12px;">Una manutenzione regolare, eseguita nei tempi previsti dal costruttore, mantiene il veicolo sicuro e affidabile e ne preserva il valore nel tempo.</p>')
+    +'<p style="margin:0 0 12px;">Cordiali saluti,<br><b>Europa Auto S.r.l.</b><br><span style="color:#64748b;font-size:13px;">Paderno Dugnano (MI)</span></p>';
+  return (typeof eaMailWrap==='function')?eaMailWrap(h):h;
+}
+function gxTagIdoneo(cv){ var g=cv&&cv.garExt; return !!(g && (g.pagataTs || (g.scadenza && g.scadenza.ts))); }
 function gxCheckTagAuto(){
   try{
     if(typeof gxSimula==='function' && gxSimula()) return;   /* anteprima: non parte niente */
@@ -33496,10 +34084,11 @@ function gxCheckTagAuto(){
     var oggi=cvTagOggiIso(), list=cvLoad(), now=Date.now();
     for(var i=0;i<list.length;i++){
       var cv=list[i], g=cv&&cv.garExt;
-      if(!g || !g.pagataTs || !cv.consegnatoTs || cv.deleted || cv.annullato) continue;
+      if(!g || !gxTagIdoneo(cv) || !gxConsTs(cv) || cv.deleted || cv.annullato) continue;
       var piano=gxTagPiano(cv);
       for(var j=0;j<piano.length;j++){
         var s0=piano[j], t=(g.tagAuto=g.tagAuto||{})[s0.k];
+        if(gxBloccato(cv,'tag_'+s0.k)) continue;
         if(t && (t.inviatoTs || t.saltato)) continue;
         if(s0.data>oggi) continue;
         if(t && t.tentativoTs && now-t.tentativoTs<30*60000) continue;
@@ -33523,7 +34112,7 @@ function gxCheckTagAuto(){
           var ch='tagauto:'+id+':'+k;
           eaPrenotaInvio(ch, function(ok){
             if(!ok){ fine('inviata'); return; }
-            eaInviaMessaggio({ to:em, subject:'\uD83D\uDD27 \u00c8 ora del tagliando della tua auto', html:cvTagMailHtml(cv) })
+            eaInviaMessaggio({ to:em, subject:'Promemoria tagliando \u2013 '+gxAuto(cv), html:gxTagMailHtml(cv) })
               .then(function(r){ if(r && r.error) eaLiberaInvio(ch); fine(r && r.error ? ('errore invio: '+String(r.error).slice(0,80)) : 'inviata'); }, function(e){ eaLiberaInvio(ch); fine('errore invio: '+String((e&&e.message)||e).slice(0,80)); });
           });
         })(cv.id, s0.k, s0.mesi, em);
@@ -51334,7 +51923,7 @@ function crmRenderAutomazioni(){
     });
   }catch(e){}
   log.sort(function(a,b){ return (b.ts||0)-(a.ts||0); });
-  var nomi={ gar_ext_delibera:'Offerta garanzia 24 mesi (dopo delibera)', gar_ext_scadenza:'Offerta garanzia 24 mesi (prima della scadenza)', gar_ext_firma:'Estensione garanzia firmata online', gar_ext_iv:'Estensione garanzia: intervento aperto', gar_ext_pagata:'Estensione garanzia: pagamento confermato', mail_tagliando:'Promemoria tagliando (mail)', garanzia_tagliando:'Garanzia Motore \u2014 tagliando', wa_preventivo:'WhatsApp preventivo', mail_preventivo:'Mail preventivo', recensione:'Richiesta recensione' };
+  var nomi={ gar_ext_delibera:'Offerta garanzia 24 mesi (dopo delibera)', gar_ext_scadenza:'Offerta garanzia 24 mesi (prima della scadenza)', gar_ext_firma:'Estensione garanzia firmata online', gar_ext_ultimo:'Ultimo sollecito estensione garanzia', gar_ext_blocco:'Mail estensione garanzia bloccata/sbloccata', gar_ext_iv:'Estensione garanzia: intervento aperto', gar_ext_pagata:'Estensione garanzia: pagamento confermato', mail_tagliando:'Promemoria tagliando (mail)', garanzia_tagliando:'Garanzia Motore \u2014 tagliando', wa_preventivo:'WhatsApp preventivo', mail_preventivo:'Mail preventivo', recensione:'Richiesta recensione' };
   try{ h+=ml7Box(); }catch(e){}
   window._crmLogAll=log; window._crmLogNomi=nomi;
   h+='<div style="background:#fff;border:1px solid #e8ecf1;border-radius:16px;padding:18px;"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px;"><div style="font-weight:800;font-size:15px;flex:1;">\ud83d\udce4 Invii ('+log.length+')</div>'
