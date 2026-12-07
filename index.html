@@ -27761,6 +27761,74 @@ var SITO_ASSIC_DEF={ attiva:true, sintesi:'Furto, incendio, eventi naturali, cri
   garanzie:['Furto e incendio, parziale e totale','36 mesi di valore a nuovo','Ricorso terzi da incendio','Atti vandalici e sociopolitici','Eventi naturali (grandine compresa)','Cristalli','Urto con animale selvatico','Soccorso stradale','Annullamento franchigia per riparazioni in sede'],
   mesi:60, percentuale:'', nota:'Costo indicativo: il preventivo definitivo dipende dalla provincia di residenza e dalla durata scelta.' };
 function assicTesto(g){ return String(g||'').replace(/valore a nuovo fino a 36 mesi/i,'36 mesi di valore a nuovo').replace(/\s*\([^)]*franchigia[^)]*\)/i,'').replace(/\s*[-\u2013,]?\s*tranne (l'|il )?evento grandine.*$/i,'').trim(); }
+/* ===== MANUTENZIONE INCLUSA (07/12/2026, Davide) =====
+   Prima le fasce del pacchetto erano scritte nel codice, in due posti
+   (gestionale e sito). Ora stanno in config_pubblica, riga 'manutenzione',
+   e le leggono tutti e due. Il prezzo non si mostra mai al cliente: sul sito
+   si vede solo di quanto cambia la rata. */
+var SITO_MAN_DEF={ attiva:true, anni:4, fasce:[{max:1199,prezzo:1000},{max:1500,prezzo:1300},{max:2000,prezzo:1500}], oltre:0 };
+var _sitoMan=null;
+function sitoManLoad(cb){
+  var sb=(typeof sbClient==='function')?sbClient():null;
+  if(!sb){ if(cb) cb(SITO_MAN_DEF, true); return; }
+  sb.from('config_pubblica').select('id,data').eq('id','manutenzione').then(function(r){
+    _sitoMan=(r && !r.error && r.data && r.data[0] && r.data[0].data) ? r.data[0].data : null;
+    if(cb) cb(_sitoMan||SITO_MAN_DEF, r&&r.error);
+  }, function(){ if(cb) cb(SITO_MAN_DEF, true); });
+}
+function sitoManHtml(){
+  var c=_sitoMan||SITO_MAN_DEF;
+  if(!_sitoMan) setTimeout(function(){ sitoManLoad(function(v,err){ var box=document.getElementById('sm-box'); if(box && !err && _sitoMan){ box.outerHTML=sitoManHtml(); } }); },0);
+  var inp='width:100%;padding:9px;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;font-size:13px;box-sizing:border-box;';
+  var lab=function(t){ return '<label style="display:block;font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;margin:0 0 3px;">'+t+'</label>'; };
+  var prec=0;
+  var righe=(c.fasce||[]).map(function(f,i){ var da=prec+1; prec=+f.max||0;
+    return '<div class="sm-riga" style="display:grid;grid-template-columns:110px 1fr 1fr 34px;gap:8px;align-items:center;margin-bottom:6px;">'
+      +'<span style="font-size:12.5px;color:#64748b;">da '+da.toLocaleString('it-IT')+' cc</span>'
+      +'<input class="sm-max" type="number" value="'+(+f.max||'')+'" placeholder="fino a cc" style="'+inp+'">'
+      +'<input class="sm-prezzo" type="number" value="'+(+f.prezzo||'')+'" placeholder="prezzo \u20ac" style="'+inp+'">'
+      +'<button type="button" onclick="this.parentNode.remove()" title="Togli fascia" style="height:36px;border:1px solid #fecaca;background:#fff;color:#dc2626;border-radius:8px;cursor:pointer;">\u2715</button></div>'; }).join('');
+  return '<div id="sm-box" style="margin:22px 0 6px;padding:14px;border:1px solid #bbf7d0;background:#f6fef9;border-radius:11px;">'
+    +'<div style="font-weight:800;font-size:13px;color:#166534;text-transform:uppercase;margin-bottom:6px;">\uD83D\uDD27 Manutenzione inclusa \u2014 sito e preventivi</div>'
+    +'<div style="font-size:12px;color:#64748b;margin-bottom:10px;line-height:1.5;">Il prezzo del pacchetto dipende dalla cilindrata. Sul sito il cliente non vede il prezzo: spunta \u201cManutenzione inclusa\u201d e vede la rata cambiare. Gli stessi prezzi valgono per l\u2019offerta del pacchetto nei preventivi.</div>'
+    +'<label style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:700;margin-bottom:10px;"><input type="checkbox" id="sm_attiva"'+(c.attiva!==false?' checked':'')+'> Proponi la manutenzione inclusa</label>'
+    +'<div style="display:grid;grid-template-columns:110px 1fr 1fr 34px;gap:8px;margin-bottom:4px;"><span></span>'+lab('Fino a (cc)')+lab('Prezzo pacchetto \u20ac')+'<span></span></div>'
+    +'<div id="sm-fasce">'+righe+'</div>'
+    +'<button type="button" onclick="sitoManAggiungi()" style="margin:2px 0 10px;padding:7px 12px;border-radius:8px;border:1px dashed #86efac;background:#fff;color:#166534;font-family:inherit;font-weight:700;font-size:12.5px;cursor:pointer;">\uFF0B Aggiungi fascia</button>'
+    +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">'
+      +'<div>'+lab('Oltre l\u2019ultima fascia \u20ac (vuoto = non si propone)')+'<input id="sm_oltre" type="number" value="'+(+c.oltre||'')+'" style="'+inp+'"></div>'
+      +'<div>'+lab('Durata (anni)')+'<input id="sm_anni" type="number" min="1" max="10" value="'+(+c.anni||4)+'" style="'+inp+'"></div>'
+    +'</div>'
+    +'<div style="font-size:11.5px;color:#94a3b8;margin-top:6px;">Le auto senza cilindrata (per esempio le elettriche) non hanno il pacchetto.</div>'
+    +'<button onclick="sitoManSalva()" style="margin-top:10px;padding:10px 16px;border-radius:8px;border:none;background:#16a34a;color:#fff;font-family:inherit;font-weight:800;cursor:pointer;">\uD83D\uDCBE Salva manutenzione</button>'
+    +'<span id="sm-stato" style="margin-left:10px;font-size:12.5px;font-weight:700;"></span>'
+    +'</div>';
+}
+function sitoManAggiungi(){
+  var box=document.getElementById('sm-fasce'); if(!box) return;
+  var c=_sitoMan||SITO_MAN_DEF; var tmp=document.createElement('div');
+  var inp='width:100%;padding:9px;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;font-size:13px;box-sizing:border-box;';
+  tmp.innerHTML='<div class="sm-riga" style="display:grid;grid-template-columns:110px 1fr 1fr 34px;gap:8px;align-items:center;margin-bottom:6px;"><span style="font-size:12.5px;color:#64748b;">nuova</span><input class="sm-max" type="number" placeholder="fino a cc" style="'+inp+'"><input class="sm-prezzo" type="number" placeholder="prezzo \u20ac" style="'+inp+'"><button type="button" onclick="this.parentNode.remove()" style="height:36px;border:1px solid #fecaca;background:#fff;color:#dc2626;border-radius:8px;cursor:pointer;">\u2715</button></div>';
+  box.appendChild(tmp.firstChild);
+}
+function sitoManSalva(){
+  var st=document.getElementById('sm-stato'), msg=function(t,c){ if(st){ st.style.color=c; st.textContent=t; } };
+  var fasce=[].slice.call(document.querySelectorAll('#sm-fasce .sm-riga')).map(function(r){ return { max:parseInt(r.querySelector('.sm-max').value,10)||0, prezzo:Math.round(parseFloat(String(r.querySelector('.sm-prezzo').value).replace(',','.'))||0) }; })
+    .filter(function(f){ return f.max>0 || f.prezzo>0; });
+  if(fasce.some(function(f){ return !(f.max>0) || !(f.prezzo>0); })){ msg('Ogni fascia vuole cilindrata e prezzo.','#dc2626'); return; }
+  fasce.sort(function(a,b){ return a.max-b.max; });
+  for(var i=1;i<fasce.length;i++) if(fasce[i].max===fasce[i-1].max){ msg('Due fasce con la stessa cilindrata.','#dc2626'); return; }
+  var d={ attiva:!!(document.getElementById('sm_attiva')||{}).checked, anni:parseInt((document.getElementById('sm_anni')||{}).value,10)||4,
+    fasce:fasce, oltre:Math.round(parseFloat((document.getElementById('sm_oltre')||{}).value)||0), updatedAt:Date.now() };
+  var sb=(typeof sbClient==='function')?sbClient():null; if(!sb){ msg('Supabase non raggiungibile','#dc2626'); return; }
+  msg('Salvataggio\u2026','#64748b');
+  sb.from('config_pubblica').upsert({ id:'manutenzione', data:d }).then(function(r){
+    if(r && r.error){ msg('Non salvato: '+r.error.message,'#dc2626'); return; }
+    _sitoMan=d; paccApplica(d);
+    var box=document.getElementById('sm-box'); if(box) box.outerHTML=sitoManHtml();
+    setTimeout(function(){ var s2=document.getElementById('sm-stato'); if(s2){ s2.style.color='#16a34a'; s2.textContent='\u2705 Salvato: vale subito nei preventivi e sul sito al prossimo caricamento'; } },30);
+  });
+}
 var _sitoAssic=null;
 function sitoAssicLoad(cb){
   var sb=(typeof sbClient==='function')?sbClient():null;
@@ -37056,6 +37124,7 @@ function parInit(){
   h+=sitoDescrHtml();
   h+=sitoAssistHtml();
   h+=sitoFinHtml();
+  h+=sitoManHtml();
   h+=sitoAssicHtml();
   h+=sitoBannerHtml();
   h+='<div style="margin:22px 0 6px;padding:12px 14px;border:1px solid #bfdbfe;background:#f5f9ff;border-radius:11px;font-size:13px;color:#1e3a8a;">\uD83D\uDD11 Le offerte di <b>noleggio a lungo termine</b> del sito ora si gestiscono da <b>Magazzino \u203a Auto online \u203a Noleggio LT sul sito</b>.</div>';
@@ -49941,11 +50010,23 @@ var PACC_FASCE = [
 var PACC_SCONTO = 0.15;   /* sconto applicato solo in fase di chiusura */
 var PACC_ANNI   = 4;
 
+var PACC_OLTRE  = 0;   /* prezzo oltre l'ultima fascia (0 = non si fa) */
+var PACC_ATTIVA = true;
 function paccPrezzo(cc){
+  if(!PACC_ATTIVA) return 0;
   var n = parseFloat(cc); if(!(n > 0)) return 0;
   for(var i=0;i<PACC_FASCE.length;i++){ if(n <= PACC_FASCE[i].max) return PACC_FASCE[i].prezzo; }
-  return 0;   /* oltre 2000 cc il pacchetto non si fa */
+  return PACC_OLTRE||0;   /* oltre l'ultima fascia: solo se impostato */
 }
+/* 07/12/2026: fasce, prezzi e anni si impostano in Parametri > Sito
+   ("Manutenzione inclusa") e valgono sia qui sia sul sito vetrina. */
+function paccApplica(c){
+  if(!c) return;
+  if(Array.isArray(c.fasce) && c.fasce.length) PACC_FASCE=c.fasce.map(function(f){ return { max:+f.max||0, prezzo:+f.prezzo||0 }; }).filter(function(f){ return f.max>0 && f.prezzo>0; }).sort(function(a,b){ return a.max-b.max; });
+  if(+c.anni>0) PACC_ANNI=+c.anni;
+  PACC_OLTRE=+c.oltre||0; PACC_ATTIVA=(c.attiva!==false);
+}
+try{ setTimeout(function(){ sitoManLoad(function(c){ paccApplica(c); }); }, 5000); }catch(e){}
 
 /* Il tasso vero della pratica, ricavato dalla rata che il cliente ha gia'.
    Meglio del TAN scritto nella nota: comprende spese e polizze incorporate,
