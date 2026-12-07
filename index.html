@@ -13701,7 +13701,11 @@ function ceRicl(rec){
 }
 /* rimanenze finali: quelle inserite; per dicembre, se manca, le iniziali dell'anno dopo */
 function ceRimFin(rec){
+  /* 07/12/2026 (Davide): si usano SOLO le rimanenze inserite da lui */
   if(rec.rimFin!=null && rec.rimFin!=='') return +rec.rimFin;
+  return null;
+}
+function ceRimSuggerita(rec){   /* solo come suggerimento nel campo vuoto */
   var a=rec.dati&&rec.dati.a; if(a && a.slice(5,7)==='12'){
     var y=+a.slice(0,4)+1, nx=ceLoad().filter(function(x){ return x.dati && String(x.dati.da||'').slice(0,4)===String(y) && !x.deleted; })[0];
     if(nx){ var rr=0; (nx.dati.voci||[]).forEach(function(v){ if(v.c==='71') rr=v.v; }); if(rr) return rr; }
@@ -13710,9 +13714,16 @@ function ceRimFin(rec){
 }
 function ceScala(r,k){ var o={}; Object.keys(r).forEach(function(x){ o[x]=(typeof r[x]==='number' && ['mesi','rimIni','rimFin'].indexOf(x)<0)?r[x]*k:r[x]; }); o.cv=r.cv*k; o.rimIni=null; o.rimFin=null; return o; }
 /* stesso periodo dell'anno prima: il mese esatto se c'e', altrimenti l'anno intero in proporzione */
+var _ceConf='auto';
+function ceNomePeriodo(x){ var a=x.dati.a, n=ceMesi(x.dati); return n>=12?('anno '+a.slice(0,4)):('gen\u2013'+F24_MESI[+a.slice(5,7)-1].slice(0,3).toLowerCase()+' '+a.slice(0,4)); }
 function cePrec(rec){
   var a=rec.dati.a, n=ceMesi(rec.dati), mm=a.slice(5,7), y=+a.slice(0,4)-1;
   var l=ceLoad().filter(function(x){ return x.dati && !x.deleted && x.mese; });
+  if(_ceConf && _ceConf!=='auto'){
+    var sc=l.filter(function(x){ return x.id===_ceConf && x.id!==rec.id; })[0];
+    if(sc){ var m2=ceMesi(sc.dati), rs=ceRicl(sc); if(m2===n) return { r:rs, rec:sc, stima:false, nome:ceNomePeriodo(sc) };
+      return { r:ceScala(rs,n/m2), rec:sc, stima:true, k:n/m2, nome:ceNomePeriodo(sc)+' riportato a '+n+' mesi' }; }
+  }
   var es=l.filter(function(x){ return x.mese===y+'-'+mm; })[0];
   if(es){ var r=ceRicl(es); return { r:r, rec:es, stima:false, nome:ceMeseNome(es.mese) }; }
   var an=l.filter(function(x){ return x.mese===y+'-12'; })[0];
@@ -13783,6 +13794,103 @@ function ceBarre(righe, opz){
 }
 /* tabella mese per mese: valori del singolo mese (progressivo meno il mese
    prima) + rimanenze di fine mese da inserire riga per riga */
+/* anno su anno: per ogni anno l'ultimo periodo caricato, riportato a media
+   mensile per confrontare anni con mesi diversi. Margine e utile solo con
+   le rimanenze inserite. */
+/* ===== GRAFICI DEI PARAMETRI (07/12/2026, Davide) =====
+   Sei grafici (ricavi, margine lordo, margine %, costi di gestione,
+   EBITDA, utile): anno scelto contro anno prima, mensile / trimestrale /
+   semestrale / annuale / progressivo. I valori del mese si ricavano dai
+   conti economici progressivi; se manca un mese in mezzo, il periodo
+   scoperto e' diviso in parti uguali sui suoi mesi (barre a righe =
+   stimate). Margine, EBITDA e utile solo con le rimanenze inserite. */
+var _ceGrG='m', _ceGrY=null;
+var CE_GR_PAR=[['valProd','Ricavi'],['ml','Margine lordo',1],['mlp','Margine lordo %',1],['gest','Costi di gestione',0,1],['ebitda','EBITDA',1],['utile','Utile',1]];
+function ceSerieAnno(y){
+  var recs=ceLoad().filter(function(x){ return x && !x.deleted && x.dati && String(x.mese).slice(0,4)===String(y); }).sort(function(a,b){ return a.mese.localeCompare(b.mese); });
+  var v={ valProd:[], ml:[], gest:[], ebitda:[], utile:[] }, est=[], fine=0;
+  Object.keys(v).forEach(function(k){ for(var i=0;i<12;i++) v[k][i]=null; });
+  var prec=null, mPrec=0;
+  recs.forEach(function(x){ var r=ceRicl(x), m=+x.dati.a.slice(5,7); if(m<=mPrec) return;
+    var span=m-mPrec, okRim=r.haRim && (!prec || prec.haRim);
+    var del=function(k){ var a=k==='gest'?(r.pers+r.strutt+r.finPass-r.finAtt):r[k], b=prec?(k==='gest'?(prec.pers+prec.strutt+prec.finPass-prec.finAtt):prec[k]):0; return a-b; };
+    Object.keys(v).forEach(function(k){ var need=(k==='ml'||k==='ebitda'||k==='utile'); if(need && !okRim) return; var d=del(k); for(var i=mPrec;i<m;i++) v[k][i]=d/span; });
+    for(var j=mPrec;j<m;j++) est[j]=span>1;
+    prec=r; mPrec=m; fine=m; });
+  return { v:v, est:est, fine:fine, n:recs.length };
+}
+function ceGrPeriodi(g){ return g==='q'?[[0,3,'1° trim'],[3,6,'2° trim'],[6,9,'3° trim'],[9,12,'4° trim']]:g==='s'?[[0,6,'1° sem'],[6,12,'2° sem']]:g==='a'?[[0,12,'Anno']]:F24_MESI.map(function(n,i){ return [i,i+1,n.slice(0,3)]; }); }
+function ceGrValori(S, k, g){
+  var per=ceGrPeriodi(g==='p'?'m':g), out=[];
+  var somma=function(key,a,b){ var t=0; for(var i=a;i<b;i++){ var x=S.v[key][i]; if(x==null) return null; t+=x; } return t; };
+  per.forEach(function(q,i){ var a=g==='p'?0:q[0], b=q[1], e=false; for(var j=q[0];j<q[1];j++) if(S.est[j]) e=true;
+    var val; if(k==='mlp'){ var ml=somma('ml',a,b), rc=somma('valProd',a,b); val=(ml==null||!rc)?null:ml/rc; } else val=somma(k,a,b);
+    out.push({ et:q[2], v:val, est:e }); });
+  return out;
+}
+function ceGrafico(par, Sc, Sp, g, yc, yp){
+  var k=par[0], pc=k==='mlp', cur=ceGrValori(Sc,k,g), prv=Sp?ceGrValori(Sp,k,g):null;
+  var all=cur.concat(prv||[]).map(function(o){ return o.v; }).filter(function(x){ return x!=null; });
+  var fmt=function(x){ return x==null?'—':pc?cePc(x):((x<0?'−':'')+ceK(x)); };
+  /* totale confrontabile: solo i periodi che hanno il valore in entrambi gli anni */
+  var tc=0, tp=0, nn=0; cur.forEach(function(o,i){ if(o.v!=null && prv && prv[i].v!=null){ nn++; if(g==='p'){ tc=o.v; tp=prv[i].v; } else { tc+=o.v; tp+=prv[i].v; } } });
+  if(pc && nn){ var a=ceGrValori(Sc,'ml','p'), b=ceGrValori(Sc,'valProd','p'); }
+  var testa='<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px;"><b style="font-size:13.5px;">'+par[1]+'</b>';
+  if(nn && !pc){ var d=tc-tp, bene=par[3]?d<=0:d>=0; testa+='<span style="font-size:11.5px;color:#64748b;white-space:nowrap;">'+fmt(tc)+' <span style="font-weight:800;color:'+(bene?'#16a34a':'#dc2626')+';">'+(tp?(Math.round(d/Math.abs(tp)*100)===0?'0%':((d>=0?'+':'−')+Math.abs(Math.round(d/Math.abs(tp)*100))+'%')):'')+'</span></span>'; }
+  testa+='</div>';
+  if(!all.length) return '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px;">'+testa+'<div style="font-size:12px;color:#94a3b8;padding:30px 0;text-align:center;">'+(par[2]?'Servono le rimanenze dei mesi':'Nessun dato')+'</div></div>';
+  var mx=Math.max(0,Math.max.apply(null,all)), mn=Math.min(0,Math.min.apply(null,all)), rng=(mx-mn)||1, H=150, z=H*mx/rng;
+  var barra=function(o,col,larg){ if(o.v==null) return '<div style="width:'+larg+';"></div>'; var hh=Math.max(1,Math.abs(o.v)/rng*H), top=o.v>=0?(z-hh):z;
+    var bg=o.est?('repeating-linear-gradient(45deg,'+col+','+col+' 3px,'+col+'99 3px,'+col+'99 6px)'):col;
+    return '<div style="position:relative;width:'+larg+';height:'+H+'px;"><div title="'+fmt(o.v)+(o.est?' (stimato)':'')+'" style="position:absolute;left:0;right:0;top:'+top.toFixed(1)+'px;height:'+hh.toFixed(1)+'px;border-radius:3px;background:'+(o.v<0&&!pc?'#dc2626':bg)+';"></div></div>'; };
+  var grp=cur.map(function(o,i){ return '<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;">'
+      +'<div style="display:flex;gap:2px;width:100%;justify-content:center;align-items:flex-start;">'+(prv?barra(prv[i],'#cbd5e1','42%'):'')+barra(o, par[2]?'#16a34a':par[3]?'#7c3aed':'#1a4fa0', prv?'42%':'60%')+'</div>'
+      +'<div style="font-size:10.5px;color:#475569;margin-top:3px;white-space:nowrap;">'+o.et+'</div>'
+      +(cur.length<=4?'<div style="font-size:11px;font-weight:800;">'+fmt(o.v)+'</div>'+(prv?'<div style="font-size:10.5px;color:#94a3b8;">'+fmt(prv[i].v)+'</div>':''):'')+'</div>'; }).join('');
+  return '<div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px;">'+testa
+    +'<div style="position:relative;"><div style="position:absolute;left:0;right:0;top:'+z.toFixed(1)+'px;border-top:1px solid #cbd5e1;"></div><div style="display:flex;gap:3px;">'+grp+'</div></div></div>';
+}
+function ceGraficiHtml(annoSel){
+  var E=f24E, anni={}; ceLoad().forEach(function(x){ if(x && !x.deleted && x.dati) anni[String(x.mese).slice(0,4)]=1; });
+  var la=Object.keys(anni).sort().reverse(); if(!la.length) return '';
+  var yc=String(_ceGrY && anni[_ceGrY]?_ceGrY:(annoSel||la[0])), yp=String(+yc-1);
+  var Sc=ceSerieAnno(yc), Sp=anni[yp]?ceSerieAnno(yp):null;
+  var chip=function(v,t){ var on=_ceGrG===v; return '<button onclick="_ceGrG=\''+v+'\';f24Render()" style="padding:6px 11px;border-radius:999px;border:1px solid '+(on?'#1a4fa0':'#cbd5e1')+';background:'+(on?'#1a4fa0':'#fff')+';color:'+(on?'#fff':'#334155')+';font-family:inherit;font-weight:700;font-size:12px;cursor:pointer;">'+t+'</button>'; };
+  var h='<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">'+chip('m','Mensile')+chip('q','Trimestrale')+chip('s','Semestrale')+chip('a','Annuale')+chip('p','Progressivo')
+    +'<span style="flex:1;"></span><select onchange="_ceGrY=this.value;f24Render()" style="padding:6px 9px;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;font-weight:700;font-size:12.5px;">'+la.map(function(y){ return '<option'+(y===yc?' selected':'')+'>'+y+'</option>'; }).join('')+'</select></div>'
+    +'<div style="display:flex;gap:14px;font-size:11.5px;color:#475569;margin-bottom:10px;flex-wrap:wrap;"><span><b style="display:inline-block;width:10px;height:10px;background:#1a4fa0;border-radius:2px;"></b> '+yc+'</span>'+(Sp?'<span><b style="display:inline-block;width:10px;height:10px;background:#cbd5e1;border-radius:2px;"></b> '+yp+'</span>':'<span style="color:#b45309;">nessun dato '+yp+' da confrontare</span>')+'<span>barre a righe = stimate (mesi mancanti divisi in parti uguali)</span></div>'
+    +'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;">'+CE_GR_PAR.map(function(q){ return ceGrafico(q, Sc, Sp, _ceGrG, yc, yp); }).join('')+'</div>';
+  var note=[];
+  if(Sp && Sp.n===1 && Sp.fine===12 && _ceGrG!=='a') note.push('Del '+yp+' c’è solo il conto economico di fine anno: i mesi sono la media (anno diviso 12). Caricando i mesi del '+yp+' il confronto diventa reale.');
+  if(Sc.n===1 && Sc.fine>1 && _ceGrG==='m') note.push('Del '+yc+' c’è un solo conto economico: carica anche i mesi intermedi per vedere l’andamento vero.');
+  h+='<div style="font-size:11.5px;color:#64748b;margin-top:8px;">Il numero in alto a destra è il totale '+yc+' sui periodi che hanno il dato anche nel '+yp+', con la variazione. '+note.map(E).join(' ')+'</div>';
+  return h;
+}
+function ceAnnoSuAnno(recs){
+  var E=f24E, per={};
+  recs.forEach(function(x){ var y=x.mese.slice(0,4); if(!per[y] || x.mese>per[y].mese) per[y]=x; });
+  var anni=Object.keys(per).sort();
+  if(anni.length<2) return '<div style="font-size:13px;color:#64748b;">Per il confronto anno su anno carica almeno un conto economico di un altro anno (es. quello al 31/12 dell’anno prima) e inserisci le sue rimanenze.</div>';
+  var rr=anni.map(function(y){ var x=per[y], r=ceRicl(x); return { y:y, x:x, r:r, n:r.mesi }; });
+  /* stesso periodo: se esiste lo stesso mese negli altri anni lo uso */
+  var ultimo=rr[rr.length-1], mm=ultimo.x.mese.slice(5,7);
+  var stesso=rr.map(function(o){ var es=recs.filter(function(x){ return x.mese===o.y+'-'+mm; })[0]; return es?{ y:o.y, x:es, r:ceRicl(es), n:ceMesi(es.dati) }:null; });
+  var righe=[['Ricavi','valProd'],['Margine lordo','ml',1],['Personale','pers',0,1],['Struttura','strutt',0,1],['EBITDA','ebitda',1],['Utile','utile',1]];
+  var tab=function(lista, titolo, media){
+    var th='<tr style="color:#64748b;font-size:11.5px;"><th style="text-align:left;padding:6px 4px;">'+titolo+'</th>'+lista.map(function(o){ return '<th style="text-align:right;padding:6px 4px;white-space:nowrap;">'+E(ceNomePeriodo(o.x))+(o.r.haRim?'':'<div style="font-size:10px;color:#b45309;">senza rimanenze</div>')+'</th>'; }).join('')+(lista.length>=2?'<th style="text-align:right;padding:6px 4px;">Differenza</th>':'')+'</tr>';
+    var body=righe.map(function(q){
+      var vals=lista.map(function(o){ var v=o.r[q[1]]; if(q[2] && !o.r.haRim) return null; return media?v/o.n:v; });
+      var a=vals[vals.length-1], b=vals[vals.length-2], d=(a!=null&&b!=null)?a-b:null, bene=d==null?null:(q[3]?d<=0:d>=0);
+      return '<tr style="border-top:1px solid #eef2f7;"><td style="padding:6px 4px;white-space:nowrap;">'+q[0]+'</td>'+vals.map(function(v,i){ var o=lista[i]; return '<td style="padding:6px 4px;text-align:right;white-space:nowrap;">'+(v==null?'<span style="color:#cbd5e1;">—</span>':ceEu0(v)+(q[1]!=='valProd'&&!media?'<div style="font-size:10.5px;color:#94a3b8;">'+cePc(o.r[q[1]]/o.r.valProd)+'</div>':''))+'</td>'; }).join('')
+        +(lista.length>=2?'<td style="padding:6px 4px;text-align:right;white-space:nowrap;font-weight:800;color:'+(d==null?'#94a3b8':bene?'#16a34a':'#dc2626')+';">'+(d==null?'—':((d>=0?'+':'−')+ceEu0(Math.abs(d)).replace('−','')+(b?('<div style="font-size:10.5px;">'+(d>=0?'+':'−')+Math.abs(Math.round(d/Math.abs(b)*100))+'%</div>'):'')))+'</td>':'')+'</tr>'; }).join('');
+    return '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12.5px;">'+th+body+'</table></div>';
+  };
+  var h='';
+  var st=stesso.filter(Boolean);
+  if(st.length>=2) h+='<div style="font-weight:800;font-size:13px;margin:2px 0 6px;">Stesso periodo ('+E('gen–'+F24_MESI[+mm-1].slice(0,3).toLowerCase())+')</div>'+tab(st,'Importi',false);
+  h+='<div style="font-weight:800;font-size:13px;margin:'+(st.length>=2?'14px':'2px')+' 0 6px;">Media al mese, ultimo periodo caricato di ogni anno</div>'+tab(rr,'Al mese',true);
+  return h+'<div style="font-size:11.5px;color:#64748b;margin-top:8px;">La media al mese serve a confrontare anni con mesi diversi (es. 12 mesi del 2025 contro 10 del 2026). Margine, EBITDA e utile si calcolano solo con le rimanenze che inserisci tu.'+(st.length<2?' Caricando anche il conto economico dello stesso mese dell’anno prima, qui compare anche il confronto esatto.':'')+'</div>';
+}
 function ceMesiTabella(recs){
   if(!recs.length) return '';
   var E=f24E, rr=recs.map(function(x){ return ceRicl(x); });
@@ -13797,7 +13905,7 @@ function ceMesiTabella(recs){
         if(opz.freccia && pv!=null && c.salto===1 && col[i-1].salto===1 && Math.abs(v-pv)>=1){ var su=v>pv, bene=opz.costo?!su:su; fr='<div style="font-size:10.5px;font-weight:700;color:'+(bene?'#16a34a':'#dc2626')+';">'+(su?'▲':'▼')+' '+ceK(v-pv)+'</div>'; }
         return '<td style="padding:6px 6px;text-align:right;white-space:nowrap;'+(opz.colore?('color:'+(v>=0?'#166534':'#dc2626')+';'):'')+'">'+(v<0?'\u2212':'')+ceK(v).replace(' mila','k')+fr+'</td>'; }).join('')+'</tr>'; };
   var rim='<tr style="border-top:2px solid #e2e8f0;"><td style="padding:6px 6px;white-space:nowrap;position:sticky;left:0;background:#fff;font-weight:700;">Rimanenze a fine mese</td>'+col.map(function(c){
-    return '<td style="padding:4px 4px;"><input inputmode="decimal" value="'+(c.rec.rimFin!=null?E(ceIn(c.rec.rimFin)):'')+'" placeholder="'+(c.haRim?E(ceIn(c.rim)):'inserisci')+'" onchange="ceRimSalva(\''+c.rec.id+'\',this.value)" style="width:104px;padding:5px 6px;border:1px solid '+(c.haRim?'#cbd5e1':'#f59e0b')+';border-radius:6px;font-family:inherit;font-size:12px;font-weight:700;text-align:right;"></td>'; }).join('')+'</tr>';
+    return '<td style="padding:4px 4px;"><input inputmode="decimal" value="'+(c.rec.rimFin!=null?E(ceIn(c.rec.rimFin)):'')+'" placeholder="inserisci" onchange="ceRimSalva(\''+c.rec.id+'\',this.value)" style="width:104px;padding:5px 6px;border:1px solid '+(c.haRim?'#cbd5e1':'#f59e0b')+';border-radius:6px;font-family:inherit;font-size:12px;font-weight:700;text-align:right;"></td>'; }).join('')+'</tr>';
   var mob=col.slice().reverse().map(function(c){ var i=col.indexOf(c), pc=i?col[i-1]:null;
     var vv=function(k,costo,forte,colore){ var v=c[k]; if(v==null) return '<span style="color:#cbd5e1;">\u2014</span>'; var fr='';
       if(pc && pc[k]!=null && c.salto===1 && pc.salto===1 && Math.abs(v-pc[k])>=1){ var su=v>pc[k], bene=costo?!su:su; fr=' <span style="font-size:11px;font-weight:700;color:'+(bene?'#16a34a':'#dc2626')+';">'+(su?'\u25B2':'\u25BC')+' '+ceK(v-pc[k])+'</span>'; }
@@ -13806,7 +13914,7 @@ function ceMesiTabella(recs){
     return '<div style="border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px;margin-top:8px;">'
       +'<div style="font-weight:900;font-size:14px;margin-bottom:4px;">'+E(ceMeseNome(c.rec.mese))+(c.salto>1?(' <span style="font-size:11px;color:#b45309;font-weight:700;">('+c.salto+' mesi insieme)</span>'):'')+'</div>'
       +rg('Ricavi',vv('ric'))+rg('Margine lordo',vv('ml',0,1))+rg('Personale',vv('pers',1))+rg('Struttura',vv('str',1))+rg('Utile del mese',vv('ut',0,1,1))
-      +'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;padding-top:6px;border-top:1px solid #f1f5f9;font-size:12.5px;"><span style="font-weight:700;">Rimanenze a fine mese</span><input inputmode="decimal" value="'+(c.rec.rimFin!=null?E(ceIn(c.rec.rimFin)):'')+'" placeholder="'+(c.haRim?E(ceIn(c.rim)):'inserisci')+'" onchange="ceRimSalva(\''+c.rec.id+'\',this.value)" style="width:130px;padding:6px 8px;border:1px solid '+(c.haRim?'#cbd5e1':'#f59e0b')+';border-radius:7px;font-family:inherit;font-size:13px;font-weight:700;text-align:right;"></div></div>'; }).join('');
+      +'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;padding-top:6px;border-top:1px solid #f1f5f9;font-size:12.5px;"><span style="font-weight:700;">Rimanenze a fine mese</span><input inputmode="decimal" value="'+(c.rec.rimFin!=null?E(ceIn(c.rec.rimFin)):'')+'" placeholder="inserisci" onchange="ceRimSalva(\''+c.rec.id+'\',this.value)" style="width:130px;padding:6px 8px;border:1px solid '+(c.haRim?'#cbd5e1':'#f59e0b')+';border-radius:7px;font-family:inherit;font-size:13px;font-weight:700;text-align:right;"></div></div>'; }).join('');
   return '<div class="ce-mob" style="margin-top:6px;">'+mob+'<div style="font-size:11.5px;color:#64748b;margin-top:8px;">Valori del singolo mese, dal pi\u00f9 recente. \u25B2\u25BC = differenza dal mese prima (verde a tuo favore). Margine e utile escono se ci sono le rimanenze di quel mese e del mese prima.</div></div>'
     +'<div class="ce-desk"><div style="overflow-x:auto;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y;margin-top:8px;max-width:100%;"><table style="border-collapse:collapse;font-size:12.5px;min-width:100%;"><tr style="color:#64748b;font-size:11.5px;">'+th+'</tr>'
     +riga('Ricavi','ric',{freccia:1})+riga('Acquisti e costi diretti','acq',{costo:1})+riga('Margine lordo','ml',{forte:1,freccia:1})+riga('Personale','pers',{costo:1,freccia:1})+riga('Struttura','str',{costo:1,freccia:1})+riga('Interessi (netti)','fin',{costo:1})+riga('Utile del mese','ut',{forte:1,colore:1,freccia:1})+rim+'</table></div>'
@@ -13859,7 +13967,9 @@ function ceAnalisiHtml(){
   h+='<div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:14px;">'
     +'<label style="font-size:12px;font-weight:700;color:#64748b;">Periodo<select onchange="_ceSel=this.value;f24Render()" style="display:block;margin-top:3px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;font-size:14px;font-weight:700;">'
       +recs.map(function(x){ return '<option value="'+E(x.id)+'"'+(x.id===rec.id?' selected':'')+'>'+E(x.dati.da.split('-').reverse().join('/')+' – '+x.dati.a.split('-').reverse().join('/'))+'</option>'; }).join('')+'</select></label>'
-    +'<label style="font-size:12px;font-weight:700;color:#64748b;">Rimanenze finali al '+E(rec.dati.a.split('-').reverse().join('/'))+'<input inputmode="decimal" value="'+(rec.rimFin!=null?E(ceIn(rec.rimFin)):'')+'" placeholder="'+(r.haRim?(E(ceIn(r.rimFin))+' (dal 1/1 dell’anno dopo)'):'es. 815.000,00')+'" onchange="ceRimSalva(\''+rec.id+'\',this.value)" style="display:block;margin-top:3px;width:230px;padding:8px 10px;border:2px solid '+(r.haRim?'#cbd5e1':'#f59e0b')+';border-radius:8px;font-family:inherit;font-size:14px;font-weight:700;"></label>'
+    +'<label style="font-size:12px;font-weight:700;color:#64748b;">Rimanenze finali al '+E(rec.dati.a.split('-').reverse().join('/'))+'<input inputmode="decimal" value="'+(rec.rimFin!=null?E(ceIn(rec.rimFin)):'')+'" placeholder="'+(ceRimSuggerita(rec)!=null?('es. '+E(ceIn(ceRimSuggerita(rec)))+' (iniziali dell’anno dopo)'):'es. 815.000,00')+'" onchange="ceRimSalva(\''+rec.id+'\',this.value)" style="display:block;margin-top:3px;width:230px;padding:8px 10px;border:2px solid '+(r.haRim?'#cbd5e1':'#f59e0b')+';border-radius:8px;font-family:inherit;font-size:14px;font-weight:700;"></label>'
+    +'<label style="font-size:12px;font-weight:700;color:#64748b;">Confronta con<select onchange="_ceConf=this.value;f24Render()" style="display:block;margin-top:3px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;font-size:14px;font-weight:700;"><option value="auto"'+(_ceConf==='auto'?' selected':'')+'>stesso periodo anno prima</option>'
+      +recs.filter(function(x){ return x.id!==rec.id; }).map(function(x){ return '<option value="'+E(x.id)+'"'+(x.id===_ceConf?' selected':'')+'>'+E(ceNomePeriodo(x))+'</option>'; }).join('')+'</select></label>'
     +'<div style="font-size:12px;color:#64748b;flex:1;min-width:220px;">'+(rec.dati.quadra?'✅ Numeri letti dal PDF: i totali quadrano con la stampa.':'⚠️ I totali letti non quadrano con quelli stampati: controlla il PDF.')+'</div></div>';
   if(!r.haRim) h+='<div style="background:#fffbeb;border:1px solid #fcd34d;border-radius:12px;padding:12px 14px;margin-bottom:14px;font-size:13px;color:#92400e;"><b>Inserisci le rimanenze finali</b> qui sopra: senza, il costo del venduto è sbagliato e l’utile non si può calcolare. La stampa dice '+ceEu0(r.stampato)+' perché le auto in magazzino non sono contate.</div>';
   /* numeri chiave */
@@ -13871,8 +13981,10 @@ function ceAnalisiHtml(){
     +card('EBITDA', r.haRim?ceEu0(r.ebitda):'—', r.haRim?(cePc(r.ebitda/r.valProd)+' dei ricavi'+(pOk?'<br>'+dlt(r.ebitda,p.ebitda):'')):'')
     +card(r.imposte?'Utile netto':'Utile (prima delle imposte)', r.haRim?ceEu0(r.utile):'—', r.haRim?((pOk?dlt(r.utile,p.utile):'')+'<br>media '+ceEu0(r.utile/n)+' al mese'):'', r.haRim?(r.utile>=0?'#166534':'#dc2626'):'#94a3b8')
     +'</div>';
-  if(p && pv.stima) h+='<div style="font-size:12px;color:#64748b;margin:-6px 0 14px;">Confronto con '+E(pv.nome)+': non c’è il conto economico di quel mese, quindi l’anno '+(+anno-1)+' è preso in proporzione ('+n+' mesi su 12). Caricando anche i mesi dell’anno scorso il confronto diventa esatto.</div>';
+  if(p && pv.stima) h+='<div style="font-size:12px;color:#64748b;margin:-6px 0 14px;">Confronto con '+E(pv.nome)+': i due periodi hanno mesi diversi, quindi l\u2019altro \u00e8 riportato in proporzione a '+n+' mesi. Per un confronto esatto scegli un periodo con gli stessi mesi.</div>';
+  if(p && !pOk) h+='<div style="font-size:12px;color:#b45309;margin:-6px 0 14px;">Per confrontare margine e utile servono anche le rimanenze di '+E(pv.nome.replace(/ riportato.*$/,''))+' (inseriscile scegliendo quel periodo).</div>';
   h+='<div id="ce-commento-pos"></div>';
+  h+=box('Grafici: come sta andando', ceGraficiHtml(anno));
   if(r.haRim) h+=box('Da ricavi a utile', '<div class="ce-desk">'+ceCascata(r)+'</div><div class="ce-mob">'+ceCascataMob(r)+'</div>');
   /* conto economico riclassificato */
   var righe=[['Vendite auto e trapassi','vendite'],['Provvigioni e servizi','servizi'],['Altri ricavi','altriRic'],['= Ricavi','valProd',1],['Rimanenze iniziali','rimIni',0,1],['Acquisti auto, ricambi, lavorazioni, trasporti, immatricolazioni','acquisti',0,1],['Rimanenze finali','rimFin',0,0,1],['= Costo del venduto','cv',1,1],['= MARGINE LORDO','ml',2],['Personale e amministratore','pers',0,1],['Spese di struttura','strutt',0,1],['= EBITDA (margine operativo lordo)','ebitda',2],['Ammortamenti','amm',0,1],['= EBIT (risultato operativo)','ebit',1],['Proventi finanziari','finAtt'],['Interessi e oneri finanziari','finPass',0,1],['Straordinari','straord',0,1],['= Risultato prima delle imposte','ante',1],['Imposte (IRES, IRAP)','imposte',0,1],['= UTILE','utile',2]];
@@ -13956,6 +14068,7 @@ function ceAnalisiHtml(){
   var anRecs=recs.filter(function(x){ return x.mese.slice(0,4)===anno; }).sort(function(a,b){ return a.mese.localeCompare(b.mese); });
   var tr=ceTrend(anRecs);
   h=h.replace('<div id="ce-commento-pos"></div>', ceCommentoHtml(rec, r));
+  h+=box('Anno su anno', ceAnnoSuAnno(recs));
   var tabM=ceMesiTabella(anRecs);
   h+=box('Andamento mese per mese '+anno, (tr||'')+tabM+(anRecs.length<2?'<div style="font-size:13px;color:#64748b;">Appena c\u2019\u00e8 anche il mese successivo, qui vedi ricavi e utile di ogni singolo mese (il conto economico \u00e8 progressivo: il mese si ottiene per differenza).</div>':''));
   return h;
@@ -13968,7 +14081,7 @@ function ceAnalisiHtml(){
    su questo schermo (per quando qualcuno guarda). */
 var CE_HIDE_KEY='ea_ce_nascosto', CE_BLUR_KEY='ea_ce_oscura';
 function ceNascosto(){ try{ return localStorage.getItem(CE_HIDE_KEY)==='1'; }catch(e){ return false; } }
-function ceTabs(){ var t=[['versamenti','Versamenti'],['mesi','Per mese'],['codici','Per codice tributo']]; if(!ceNascosto()) t.push(['ce','📊 Conto economico']); return t; }
+function ceTabs(){ var t=[['versamenti','Versamenti'],['mesi','Per mese'],['codici','Per codice tributo']]; try{ if(ceAdmin()) t.push(['prev','\uD83D\uDD2E Previsione '+((_f24Anno||new Date().getFullYear())+1)]); }catch(e){} if(!ceNascosto()) t.push(['ce','📊 Conto economico']); return t; }
 function ceNascostoApplica(){
   var on=ceNascosto(), nome=on?'F24':'F24 e conto economico';
   try{ SIDEBAR_TITLES.f24=nome; }catch(e){}
@@ -14122,6 +14235,7 @@ function f24Render(){
     +'</div>';
   if(_f24Tab==='mesi') h+=f24HtmlMesi(anno, lAnno, lPrec);
   else if(_f24Tab==='codici') h+=f24HtmlCodici(anno, lAnno);
+  else if(_f24Tab==='prev' && ceAdmin()) h+=f24HtmlPrevisione(anno, lAnno);
   else h+=f24HtmlVersamenti(lAnno);
   h+='</div>';
   if(ceNascosto() && ceAdmin()) h+='<div style="max-width:1200px;margin:18px auto 0;text-align:right;"><button onclick="ceNascondi(false)" title="Rimetti la parte nascosta" style="padding:4px 9px;border-radius:6px;border:1px solid #e2e8f0;background:transparent;color:#94a3b8;font-family:inherit;font-size:11px;cursor:pointer;">Ripristina</button></div>';
@@ -14147,6 +14261,82 @@ function f24HtmlVersamenti(l){
           +'</table></div>'; }).join('')
       +'</div>';
   }).join('');
+}
+/* ===== PREVISIONE F24 DELL'ANNO DOPO (07/12/2026, Davide) =====
+   Base: gli F24 versati nell'anno scelto, per tributo.
+   - Tributi mensili (IVA, ritenute, INPS, addizionali...): portati ad anno
+     intero sui mesi gia' pagati e tenuti uguali l'anno dopo.
+   - IRES e IRAP: ricalcolate dal conto economico dell'anno (con le
+     rimanenze inserite da Davide), riportato a 12 mesi. L'anno dopo si paga
+     il saldo (imposta dell'anno meno acconti gia' versati) + gli acconti
+     dell'anno dopo (100% dell'imposta, metodo storico: 40% giugno, 60%
+     novembre).
+   - Annuali (IMU, INAIL, diritto camerale...): uguali.
+   - Sanzioni, interessi e compensazioni non si prevedono.
+   E' una stima per organizzare la cassa: i numeri veri li dà il commercialista. */
+var F24_PREV_RICORRENTI=['IVA','Ritenute dipendenti','Ritenute lavoro autonomo','Ritenute agenti','Altre ritenute','Contributi INPS','Addizionale regionale','Addizionale comunale','Imposta sostitutiva','IRPEF'];
+var F24_PREV_ESCLUSI=['Sanzioni','Interessi','Crediti e compensazioni'];
+function f24Aliq(){ var d={ ires:24, irap:3.9 }; try{ var x=JSON.parse(localStorage.getItem('ea_f24_aliq')||'{}'); if(x.ires!=null) d.ires=+x.ires; if(x.irap!=null) d.irap=+x.irap; }catch(e){} return d; }
+function f24AliqSalva(k,v){ var a=f24Aliq(); a[k]=parseFloat(String(v).replace(',','.'))||0; try{ localStorage.setItem('ea_f24_aliq', JSON.stringify(a)); }catch(e){} f24Render(); }
+function f24HtmlPrevisione(anno, l){
+  var E=f24E, al=f24Aliq(), prossimo=anno+1, oggi=new Date();
+  if(!l.length) return '<div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:20px;color:#64748b;">Per la previsione servono gli F24 versati nel '+anno+'.</div>';
+  var mesiCop=(anno<oggi.getFullYear())?12:Math.max(1, Math.max.apply(null, l.map(function(m){ return +String(m.data).slice(5,7); })));
+  var cats={}, cod=function(c){ return String(c||'').toUpperCase(); }, accIres=0, accIrap=0, saldoIres=0, saldoIrap=0;
+  l.forEach(function(m){ (m.righe||[]).forEach(function(r){ var v=f24Num(r.debito)-f24Num(r.credito), c=f24Cat(r)||'Altro';
+    cats[c]=(cats[c]||0)+v; var k=cod(r.codice);
+    if(k==='2001'||k==='2002') accIres+=v; if(k==='2003') saldoIres+=v; if(k==='3812'||k==='3813') accIrap+=v; if(k==='3800') saldoIrap+=v; }); });
+  /* conto economico dell'anno (solo con rimanenze inserite) */
+  var ceR=null, ceRec=null;
+  try{ if(!ceNascosto()){ ceLoad().filter(function(x){ return x && !x.deleted && x.dati && String(x.mese).slice(0,4)===String(anno); }).sort(function(a,b){ return String(b.mese).localeCompare(String(a.mese)); }).some(function(x){ var r=ceRicl(x); if(r && r.haRim){ ceR=r; ceRec=x; return true; } return false; }); } }catch(e){}
+  var righe=[], tot={ v:0, a:0, p:0 };
+  var add=function(nome, versato, annoInt, prev, come, mesi){ righe.push({ nome:nome, v:versato, a:annoInt, p:prev, come:come, mesi:mesi }); tot.v+=versato; tot.a+=annoInt; tot.p+=prev; };
+  Object.keys(cats).sort(function(a,b){ return cats[b]-cats[a]; }).forEach(function(c){
+    var v=cats[c];
+    if(c==='IRES'||c==='IRAP') return;
+    if(F24_PREV_ESCLUSI.indexOf(c)>=0){ add(c, v, v, 0, 'non si prevede', null); return; }
+    if(F24_PREV_RICORRENTI.indexOf(c)>=0){ var an=v*12/mesiCop; add(c, v, an, an, mesiCop<12?('pagato in '+mesiCop+' mesi, portato a 12'):'uguale a quest’anno', 'mese'); return; }
+    var mesiAnn={ 'IMU':[6,12], 'INAIL':[2], 'Diritto camerale':[6] }[c]||null;
+    add(c, v, v, v, 'annuale: uguale a quest’anno', mesiAnn||'mese');
+  });
+  /* IRES / IRAP */
+  var kAnn=ceR?12/ceR.mesi:0, irRes=null;
+  ['IRES','IRAP'].forEach(function(t){
+    var versato=cats[t]||0, acc=t==='IRES'?accIres:accIrap;
+    if(ceR){
+      var base=t==='IRES'?ceR.ante*kAnn:ceR.ebit*kAnn, imp=Math.max(0, base)*(t==='IRES'?al.ires:al.irap)/100;
+      var saldo=imp-acc, prev=saldo+imp;
+      if(t==='IRES') irRes={ base:base, imp:imp, acc:acc };
+      add(t, versato, versato, prev, 'imposta '+anno+' stimata '+ceEu0(imp)+' ('+(t==='IRES'?al.ires:al.irap).toString().replace('.',',')+'% di '+ceEu0(base)+(t==='IRES'?' utile prima delle imposte':' risultato operativo')+', su 12 mesi). Saldo '+ceEu0(saldo)+' (meno '+ceEu0(acc)+' di acconti già versati) + acconti '+prossimo+' '+ceEu0(imp), { saldo:saldo, imp:imp });
+    } else add(t, versato, versato, versato, 'uguale a quest’anno (manca il conto economico con le rimanenze)', [6,11]);
+  });
+  /* calendario dell'anno dopo */
+  var mesi=[0,0,0,0,0,0,0,0,0,0,0,0];
+  righe.forEach(function(r){ if(!r.p) return;
+    if(r.mesi==='mese'){ for(var i=0;i<12;i++) mesi[i]+=r.p/12; }
+    else if(Array.isArray(r.mesi)){ r.mesi.forEach(function(m){ mesi[m-1]+=r.p/r.mesi.length; }); }
+    else if(r.mesi && r.mesi.imp!=null){ mesi[5]+=r.mesi.saldo+0.4*r.mesi.imp; mesi[10]+=0.6*r.mesi.imp; }
+    else { for(var j=0;j<12;j++) mesi[j]+=r.p/12; } });
+  var mx=Math.max.apply(null, mesi.concat([1]));
+  var card=function(t,v,sub,col){ return '<div style="flex:1;min-width:180px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;"><div style="font-size:12px;font-weight:700;color:#64748b;">'+t+'</div><div style="font-size:21px;font-weight:900;margin-top:3px;color:'+(col||'#0f172a')+';">'+v+'</div><div style="font-size:11.5px;color:#64748b;margin-top:2px;">'+(sub||'')+'</div></div>'; };
+  var d=tot.p-tot.a;
+  var h='<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;">'
+    +card('Versato nel '+anno, ceEu0(tot.v), mesiCop<12?('F24 fino a '+F24_MESI[mesiCop-1].toLowerCase()):'anno intero')
+    +card(anno+' ad anno intero', ceEu0(tot.a), mesiCop<12?'stima dei mesi che mancano':'')
+    +card('Previsione '+prossimo, ceEu0(tot.p), '<span style="font-weight:800;color:'+(d>0?'#dc2626':'#16a34a')+';">'+(d>=0?'+':'−')+ceEu0(Math.abs(d)).replace('−','')+'</span> rispetto al '+anno+' · media '+ceEu0(tot.p/12)+' al mese', '#1a4fa0')
+    +'</div>';
+  if(!ceR) h+='<div style="background:#fffbeb;border:1px solid #fcd34d;border-radius:12px;padding:10px 14px;margin-bottom:14px;font-size:12.5px;color:#92400e;">IRES e IRAP sono tenute uguali a quest’anno: per calcolarle sui numeri del '+anno+' serve il conto economico '+anno+' con le rimanenze inserite (Conto economico › Analisi).</div>';
+  else h+='<div style="font-size:12px;color:#64748b;margin:-6px 0 12px;">IRES e IRAP calcolate sul conto economico al '+E(ceR.a.split('-').reverse().join('/'))+' ('+ceR.mesi+' mesi, rimanenze '+ceEu0(ceR.rimFin)+'), riportato a 12 mesi.</div>';
+  h+='<div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px 16px;margin-bottom:14px;"><div style="font-weight:800;font-size:15px;margin-bottom:8px;">Per tributo</div><div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12.5px;">'
+    +'<tr style="color:#64748b;font-size:11.5px;"><th style="text-align:left;padding:6px 4px;">Tributo</th><th style="text-align:right;padding:6px 4px;">Versato '+anno+'</th><th class="ce-m" style="text-align:right;padding:6px 4px;">'+anno+' intero</th><th style="text-align:right;padding:6px 4px;">Previsione '+prossimo+'</th></tr>'
+    +righe.map(function(r){ var dd=r.p-r.a; return '<tr style="border-top:1px solid #eef2f7;"><td style="padding:7px 4px;"><b>'+E(r.nome)+'</b><div style="font-size:11px;color:#94a3b8;line-height:1.35;">'+E(r.come)+'</div></td><td style="padding:7px 4px;text-align:right;white-space:nowrap;">'+ceEu0(r.v)+'</td><td class="ce-m" style="padding:7px 4px;text-align:right;white-space:nowrap;color:#64748b;">'+ceEu0(r.a)+'</td><td style="padding:7px 4px;text-align:right;white-space:nowrap;font-weight:800;">'+ceEu0(r.p)+(Math.abs(dd)>=1?'<div style="font-size:10.5px;color:'+(dd>0?'#dc2626':'#16a34a')+';">'+(dd>0?'+':'−')+ceEu0(Math.abs(dd)).replace('−','')+'</div>':'')+'</td></tr>'; }).join('')
+    +'<tr style="border-top:2px solid #1a4fa0;font-weight:900;background:#f8fafc;"><td style="padding:8px 4px;">Totale</td><td style="padding:8px 4px;text-align:right;white-space:nowrap;">'+ceEu0(tot.v)+'</td><td class="ce-m" style="padding:8px 4px;text-align:right;white-space:nowrap;">'+ceEu0(tot.a)+'</td><td style="padding:8px 4px;text-align:right;white-space:nowrap;color:#1a4fa0;">'+ceEu0(tot.p)+'</td></tr></table></div></div>';
+  h+='<div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px 16px;margin-bottom:14px;"><div style="font-weight:800;font-size:15px;margin-bottom:8px;">Mese per mese nel '+prossimo+'</div>'
+    +mesi.map(function(v,i){ return '<div style="display:grid;grid-template-columns:82px 1fr 96px;gap:8px;align-items:center;padding:3px 0;font-size:12.5px;"><span>'+F24_MESI[i]+'</span><div style="height:12px;border-radius:3px;background:'+(i===5||i===10?'#dc2626':'#1a4fa0')+';width:'+(v/mx*100).toFixed(1)+'%;"></div><b style="text-align:right;">'+ceEu0(v)+'</b></div>'; }).join('')
+    +'<div style="font-size:11.5px;color:#64748b;margin-top:6px;">In rosso giugno (saldo e 1° acconto IRES/IRAP, IMU, diritto camerale) e novembre (2° acconto). Le scadenze esatte e le rateizzazioni le decide il commercialista.</div></div>';
+  h+='<div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px 16px;font-size:12.5px;color:#475569;"><b>Aliquote usate</b> · IRES <input value="'+String(al.ires).replace('.',',')+'" onchange="f24AliqSalva(\'ires\',this.value)" style="width:52px;padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;font-family:inherit;font-weight:700;">% · IRAP <input value="'+String(al.irap).replace('.',',')+'" onchange="f24AliqSalva(\'irap\',this.value)" style="width:52px;padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;font-family:inherit;font-weight:700;">%'
+    +'<div style="margin-top:6px;font-size:11.5px;color:#64748b;">È una stima per organizzare la cassa: IRES e IRAP sono calcolate sull’utile e sul risultato operativo senza le variazioni fiscali (costi indeducibili, deduzioni del personale, perdite pregresse). I numeri esatti li calcola il commercialista.</div></div>';
+  return h;
 }
 function f24HtmlMesi(anno, l, lp){
   var mesi=[], max=0;
