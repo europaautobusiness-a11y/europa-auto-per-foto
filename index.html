@@ -5761,6 +5761,13 @@ function waProvaApri(numero, nome){ waChatApri(numero, nome); }
 function eaInviaMessaggio(msg){
   // msg = {to, subject, html?, text?, canale?} — canale default 'email'
   if(!msg || !msg.to) return Promise.reject(new Error('no destinatario'));
+  eaMsgPrepara(msg);
+  return eaInviaMessaggioPronto(msg);
+}
+/* 08/12/2026: la preparazione (avviso in fondo alla mail) e' separata
+   dall'invio, cosi' le mail messe in coda per il server sono identiche. */
+function eaMsgPrepara(msg){
+  if(!msg) return msg;
 
   /* ===== L'AVVISO IN FONDO A OGNI EMAIL =====
      "Generata automaticamente, le risposte non verranno gestite." Prima lo
@@ -5790,7 +5797,9 @@ function eaInviaMessaggio(msg){
       }
     }
   }catch(e){}
-
+  return msg;
+}
+function eaInviaMessaggioPronto(msg){
   return fetch(EA_MSG_URL, {
     method:'POST',
     headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+EA_MSG_KEY, 'apikey':EA_MSG_KEY },
@@ -33638,9 +33647,10 @@ function gxSalva(id, fn){
 }
 function gxInvia(cv, fase, cb, opz){
   opz=opz||{};
+  var _lt=(opz.ultimo?'gar_ext_ultimo':'gar_ext_'+fase), _err=function(m){ try{ gxLogErrore(cv.id, _lt, m); }catch(e){} cb&&cb(m); };
   var em=String((cv.cliente&&cv.cliente.email)||'').trim();
-  if(!/.+@.+\..+/.test(em)){ cb&&cb('manca l’email del cliente'); return; }
-  var pr=gxPrezzi(fase); if(!(pr.listino>0)){ cb&&cb('manca il costo della garanzia 24 mesi in Parametri'); return; }
+  if(!/.+@.+\..+/.test(em)){ _err('manca l’email del cliente'); return; }
+  var pr=gxPrezzi(fase); if(!(pr.listino>0)){ _err('manca il costo della garanzia 24 mesi in Parametri'); return; }
   var scad=opz.scad||(Date.now()+pr.giorni*86400000);
   var tok=''; try{ var _a=new Uint8Array(12); crypto.getRandomValues(_a); tok=Array.prototype.map.call(_a,function(x){ return ('0'+x.toString(16)).slice(-2); }).join(''); }catch(e){ tok=String(Math.random()).slice(2)+String(Date.now()); }
   var _chiave='gx:'+cv.id+':'+fase+(opz.ultimo?':ultimo':'');
@@ -33648,7 +33658,7 @@ function gxInvia(cv, fase, cb, opz){
   if(!ok){ cb&&cb(null, 'gia_inviata'); return; }
   eaInviaMessaggio({ to:em, subject:gxOggetto(cv, fase, opz.ultimo), html:gxMailHtml(cv, fase, pr, scad, tok, opz.ultimo) })
     .then(function(r){
-      if(r && r.error){ eaLiberaInvio(_chiave); cb&&cb('errore invio: '+String(r.error).slice(0,80)); return; }
+      if(r && r.error){ eaLiberaInvio(_chiave); _err('errore invio: '+String(r.error).slice(0,80)); return; }
       var nome=cvNomeCliente(cv.cliente||{})||'cliente';
       gxSalva(cv.id, function(g, x){
         if(opz.ultimo){ g[fase+'Prima']=Object.assign({}, g[fase]||{}); g.ultimo={ ts:Date.now(), email:em }; }
@@ -33657,7 +33667,7 @@ function gxInvia(cv, fase, cb, opz){
       });
       try{ notifPush('Offerta estensione garanzia 24 mesi inviata a '+nome, '🛡️', {tipo:'auto', refId:cv.id, ruoli:['admin','staff','manager']}); }catch(e){}
       cb&&cb(null);
-    }, function(e){ eaLiberaInvio(_chiave); cb&&cb('errore invio: '+String((e&&e.message)||e).slice(0,80)); });
+    }, function(e){ eaLiberaInvio(_chiave); _err('errore invio: '+String((e&&e.message)||e).slice(0,80)); });
   });
 }
 /* ===== MODALITA' ANTEPRIMA (06/12/2026, Davide) =====
@@ -33673,6 +33683,7 @@ function gxSimula(){ try{ return localStorage.getItem(GX_SIM_KEY)!=='off'; }catc
 function gxSimulaImposta(on){
   try{ localStorage.setItem(GX_SIM_KEY, on?'on':'off'); }catch(e){}
   try{ cfgSupaSave('gx_simula', { on:!!on, da:((typeof _currentUserEmail!=='undefined'&&_currentUserEmail)||''), ts:Date.now() }); }catch(e){}
+  try{ setTimeout(function(){ gxCodaSync(); }, 800); }catch(e){}
 }
 try{ setTimeout(function(){ cfgSupaLoad('gx_simula', function(b){ try{ localStorage.setItem(GX_SIM_KEY, (b&&b.on===false)?'off':'on'); }catch(e){} }, function(){ return { on:gxSimula() }; }); }, 3000); }catch(e){}
 function gxSimulaSpegni(){
@@ -33842,7 +33853,7 @@ function gxAnteprimaHtml(){
     return '<div style="display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid '+col+';font-size:12.5px;">'
       +'<span style="flex:1;min-width:0;"><b>'+E(cvNomeCliente(cv.cliente||{})||'')+'</b> \u00b7 '+E(gxAuto(cv))+(gxTarga(cv)?(' '+E(gxTarga(cv))):'')
       +'<br><span style="color:#64748b;">'+(x.titolo?E(x.titolo)+' \u00b7 ':'')+(x.km!=null?(x.km.toLocaleString('it-IT')+' km'):'km ?')+' \u00b7 '+(x.prov?('prov. '+E(x.prov)):'prov. ?')+fine+pr+' \u00b7 '+(x.email?E(x.email):'<b style="color:#dc2626;">senza email</b>')+'</span>'
-      +(x.motivo?('<br><span style="color:#b45309;font-weight:700;">'+E(x.motivo)+'</span>'):'')+'</span>'
+      +(x.motivo?('<br><span style="color:#b45309;font-weight:700;">'+E(x.motivo)+'</span>'):'')+(sim?'':gxCodaBadge(x))+'</span>'
       +'<span style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">'
       +(x.fase && x.email && escl && !bloccata && x.fase!=='tag'?('<button onclick="gxMandaComunque(\''+cv.id+'\',\''+(x.fase==='ultimo'?'scadenza':x.fase)+'\')" title="Esclusa dalle regole automatiche: la mandi tu" style="'+btn+'border:1px solid #86efac;background:#f0fdf4;color:#166534;">Manda comunque</button>'):'')
       +(x.fase?('<button onclick="gxAnteprimaMail(\''+cv.id+'\',\''+x.fase+'\',\''+(x.k||'')+'\')" style="'+btn+'border:1px solid #cbd5e1;background:#fff;color:#1a4fa0;">Vedi la mail</button>'):'')
@@ -33859,7 +33870,7 @@ function gxAnteprimaHtml(){
          :'<button onclick="gxSimulaAccendi()" style="padding:8px 13px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-family:inherit;font-weight:700;font-size:12.5px;cursor:pointer;">Rimetti l\u2019anteprima</button>')
     +'</div><div style="font-size:12px;color:#475569;margin-bottom:10px;">'
     +(sim?'Qui vedi cosa manderei <b>oggi</b> se gli invii fossero attivi. Non viene mandata nessuna mail e sulle pratiche non si segna niente. Apri le mail con \u00abVedi la mail\u00bb e, quando ti va bene, attiva gli invii.'
-         :'Le mail partono da sole nell\u2019orario di apertura. Qui sotto quelle che partono oggi.')+'</div>';
+         :gxCodaStatoHtml(a))+'</div>';
   h+='<div style="font-weight:800;font-size:13px;margin-top:6px;">'+(sim?'Manderei':'Partono')+' ('+a.manda.length+')</div>'+(a.manda.length?a.manda.map(function(x){ return riga(x,'#c7d7f5'); }).join(''):'<div style="font-size:12px;color:#94a3b8;padding:4px 0;">nessuna</div>');
   if(a.chiedi.length) h+='<div style="font-weight:800;font-size:13px;margin-top:12px;">Te le chiederei, fuori zona ('+a.chiedi.length+')</div>'+a.chiedi.map(function(x){ return riga(x,'#c7d7f5'); }).join('');
   if(a.esclusi.length) h+='<details style="margin-top:12px;"><summary style="font-weight:800;font-size:13px;cursor:pointer;">Escluse ('+a.esclusi.length+')</summary>'+a.esclusi.map(function(x){ return riga(x,'#e2e8f0',true); }).join('')+'</details>';
@@ -33893,6 +33904,7 @@ function gxBlocca(cvId, k, on){
     x.automazioniLog=(x.automazioniLog||[]).concat([{ ts:Date.now(), tipo:'gar_ext_blocco', via:'gestionale', esito:(on?'bloccata: ':'sbloccata: ')+nm }]).slice(-20); });
   try{ if(_crmTab==='automazioni') crmTab('automazioni'); }catch(e){}
   try{ if(document.getElementById('gx-pop')) gxPopup(true); }catch(e){}
+  try{ setTimeout(function(){ gxCodaSync(); }, 800); }catch(e){}
   if(typeof tcToastNew==='function') tcToastNew((on?'\uD83D\uDEAB Bloccata: ':'\u2705 Sbloccata: ')+nm+' \u00b7 '+cl, true);
 }
 var GX_ULTIMO_GG=2;
@@ -33907,13 +33919,14 @@ function gxControlla(){
     if(!(typeof getCurrentRole==='function' && getCurrentRole()==='admin')) return;
     try{ if(typeof window.eaIsOpen==='function' && !window.eaIsOpen(new Date())) return; }catch(e){}
     var now=Date.now(), list=cvLoad();
+    var _srv=(typeof gxCodaServerVivo==='function') && gxCodaServerVivo();   /* 08/12/2026: partono dal server */
     var PRIMA=['in_attesa_pagamento','in_attesa_delibera','in_attesa_immatricolazione','da_consegnare'];
     for(var i=0;i<list.length;i++){
       var cv=list[i]; if(!gxEContratto(cv) || cv.annullato || cv.deleted || (typeof eaCvTest==='function' && eaCvTest(cv))) continue;
       if(gxHaEstensione(cv)) continue;
       var g=cv.garExt||{};
       /* 1) delibera confermata, prima della consegna */
-      if(gxIdonea(cv,'delibera') && PRIMA.indexOf(cv.statoVendita)>=0 && cv.finDelibera && cv.finDelibera.confermata && !g.delibera && !g.tentDel && !gxBloccato(cv,'delibera')){
+      if(!_srv && gxIdonea(cv,'delibera') && PRIMA.indexOf(cv.statoVendita)>=0 && cv.finDelibera && cv.finDelibera.confermata && !g.delibera && !g.tentDel && !gxBloccato(cv,'delibera')){
         g.tentDel=now; cv.garExt=g; cv.updatedAt=now; cvSave(list);
         (function(x){ gxInvia(x, 'delibera', function(err){ if(err){ gxSalva(x.id, function(gg){ gg.delibera={ ts:Date.now(), errore:err }; }); try{ notifPush('Offerta garanzia 24 mesi NON inviata a '+(cvNomeCliente(x.cliente||{})||'')+': '+err, '🛡️', {tipo:'auto', refId:x.id, ruoli:['admin']}); }catch(e){} } }); })(cv);
         return;   /* una al giro */
@@ -33923,6 +33936,7 @@ function gxControlla(){
         var fine=gxConsTs(cv) + 365*86400000;
         if(now>=fine-60*86400000 && now<fine){
           if(gxZonaAuto(cv)){
+            if(_srv) continue;   /* la manda il server (coda_mail) */
             /* nelle province vicine parte da sola, senza chiedere */
             g.scadenza={ auto:true, provincia:gxProvincia(cv), decisa:'si', decisaTs:now }; cv.garExt=g; cv.updatedAt=now; cvSave(list);
             (function(x){ gxInvia(x, 'scadenza', function(err){ if(err){ gxSalva(x.id, function(gg){ gg.scadenza=Object.assign(gg.scadenza||{}, { errore:err }); }); try{ notifPush('Offerta garanzia (scadenza) NON inviata a '+(cvNomeCliente(x.cliente||{})||'')+': '+err, '\uD83D\uDEE1\uFE0F', {tipo:'auto', refId:x.id, ruoli:['admin']}); }catch(e){} } }); })(cv);
@@ -33937,7 +33951,7 @@ function gxControlla(){
       }
       /* 4) ultimo sollecito: 2 giorni prima della fine dei 12 mesi, a chi ha
             ricevuto l'offerta e non l'ha attivata (07/12/2026, Davide) */
-      if(gxUltimoDovuto(cv, now)){
+      if(!_srv && gxUltimoDovuto(cv, now)){
         g.ultimoTent=now; cv.garExt=g; cv.updatedAt=now; cvSave(list);
         (function(x){ gxInvia(x, 'scadenza', function(err){ if(err){ gxSalva(x.id, function(gg){ gg.ultimo={ errore:err, ts:Date.now() }; }); try{ notifPush('Ultimo sollecito garanzia NON inviato a '+(cvNomeCliente(x.cliente||{})||'')+': '+err, '\u23F0', {tipo:'auto', refId:x.id, ruoli:['admin']}); }catch(e){} } }, { ultimo:true, scad:gxConsTs(x)+365*86400000 }); })(cv);
         return;
@@ -34368,6 +34382,7 @@ function gxTagIdoneo(cv){ var g=cv&&cv.garExt; return !!(g && (g.pagataTs || (g.
 function gxCheckTagAuto(){
   try{
     if(typeof gxSimula==='function' && gxSimula()) return;   /* anteprima: non parte niente */
+    if(typeof gxCodaServerVivo==='function' && gxCodaServerVivo()) return;   /* 08/12/2026: parte dal server */
     if(!(typeof getCurrentRole==='function' && getCurrentRole()==='admin')) return;
     try{ if(typeof window.eaIsOpen==='function' && !window.eaIsOpen(new Date())) return; }catch(e){}
     var oggi=cvTagOggiIso(), list=cvLoad(), now=Date.now();
@@ -34394,7 +34409,7 @@ function gxCheckTagAuto(){
         (function(id, k, mesi, em){
           var fine=function(esito){
             gxSalva(id, function(gg, x){ gg.tagAuto=gg.tagAuto||{}; gg.tagAuto[k]=Object.assign(gg.tagAuto[k]||{}, { inviatoTs:Date.now(), esito:esito, email:em });
-              x.automazioniLog=(x.automazioniLog||[]).concat([{ ts:Date.now(), tipo:'mail_tagliando', via:(esito==='inviata'?'mail':'manuale'), esito:(esito==='inviata'?('automatico estensione ('+mesi+' mesi): inviata a '+em):esito) }]).slice(-20); });
+              x.automazioniLog=(x.automazioniLog||[]).concat([{ ts:Date.now(), tipo:'mail_tagliando', via:(esito==='inviata'?'mail':'errore'), k:k, esito:(esito==='inviata'?('automatico estensione ('+mesi+' mesi): inviata a '+em):esito) }]).slice(-20); });
             try{ notifPush(esito==='inviata'?('Promemoria tagliando (estensione garanzia) inviato a '+(cvNomeCliente(cv.cliente||{})||'')):('Promemoria tagliando NON inviato a '+(cvNomeCliente(cv.cliente||{})||'')+': '+esito), '\uD83D\uDD27', {tipo:'auto', refId:id, ruoli:['admin']}); }catch(e){}
           };
           if(!/.+@.+\..+/.test(em)){ fine('manca l\u2019email del cliente'); return; }
@@ -34411,6 +34426,299 @@ function gxCheckTagAuto(){
   }catch(e){ console.warn('gxCheckTagAuto', e); }
 }
 try{ setInterval(gxCheckTagAuto, 60000); setTimeout(gxCheckTagAuto, 25000); }catch(e){}
+/* ===== MAIL DELL'ESTENSIONE DI GARANZIA DAL SERVER (08/12/2026, Davide) =====
+   Prima le mail partivano solo dal gestionale aperto dall'amministratore,
+   in orario di apertura. Ora il gestionale prepara le mail (anche quelle dei
+   prossimi giorni) e le mette nella tabella coda_mail su Supabase; la
+   funzione "coda-mail", chiamata dal server ogni 5 minuti, le spedisce da
+   lun a sab 9:00-19:00 (festivi compresi) anche col gestionale chiuso.
+   Prima di spedire il server ricontrolla la pratica: se nel frattempo la
+   mail e' stata bloccata, l'estensione pagata o la mail gia' mandata, non
+   parte. Finche' il server non risponde, restano gli invii dal gestionale.
+   Righe di coda_mail: id = stessa chiave anti-doppione di eaPrenotaInvio
+   (gx:<id>:<fase>[:ultimo], tagauto:<id>:<k>), stato in_coda | inviata |
+   errore | annullata. */
+var GX_CODA_FN='https://jasrectyddshjizpxiia.supabase.co/functions/v1/coda-mail';
+var _gxCodaVivo=0, _gxCodaTabella=null, _gxCodaRighe=[], _gxCodaInCorso=false;
+function gxCodaServerVivo(){ return !!_gxCodaTabella && _gxCodaVivo>0 && (Date.now()-_gxCodaVivo)<20*60000; }
+function gxCodaChiave(x){
+  var id=x.cv.id;
+  if(x.fase==='tag') return 'tagauto:'+id+':'+x.k;
+  if(x.fase==='ultimo') return 'gx:'+id+':scadenza:ultimo';
+  return 'gx:'+id+':'+x.fase;
+}
+function gxTok(){ try{ var a=new Uint8Array(12); crypto.getRandomValues(a); return Array.prototype.map.call(a,function(x){ return ('0'+x.toString(16)).slice(-2); }).join(''); }catch(e){ return String(Math.random()).slice(2)+String(Date.now()); } }
+function gxEmailOk(e){ return /.+@.+\..+/.test(String(e||'').trim()); }
+/* quali mail devono partire da sole: oggi ("Partono") e nei prossimi 4 mesi */
+function gxCodaPiano(){
+  var a=gxAnteprima(), now=Date.now(), out=[];
+  var tagTardi=function(x){ var p=gxTagPiano(x.cv).filter(function(s){ return s.k===x.k; })[0]; return !p || (now-new Date(p.data).getTime())>30*86400000; };
+  a.manda.forEach(function(x){
+    if(!x.fase || !gxEmailOk(x.email)) return;
+    if(x.fase==='tag' && tagTardi(x)) return;
+    out.push(Object.assign({}, x, { quando:now }));
+  });
+  a.prossimi.forEach(function(x){
+    if(!x.fase || !gxEmailOk(x.email)) return;
+    if(x.fase==='scadenza'){ if(!gxZonaAuto(x.cv) || x.km==null || x.km>=GX_KM_MAX) return; }
+    else if(x.fase!=='ultimo' && x.fase!=='tag') return;   /* le vendite senza finanziamento le decidi tu */
+    var d=new Date(x.da); d.setHours(9,0,0,0);
+    out.push(Object.assign({}, x, { quando:Math.max(d.getTime(), now) }));
+  });
+  return out;
+}
+function gxCodaRiga(x, tokVecchio){
+  var cv=x.cv, em=String(x.email).trim(), tipo=x.fase, html, ogg, dati={ nome:cvNomeCliente(cv.cliente||{})||'' };
+  if(tipo==='tag'){
+    var p=gxTagPiano(cv).filter(function(s){ return s.k===x.k; })[0]||{};
+    html=gxTagMailHtml(cv); ogg='Promemoria tagliando – '+gxAuto(cv);
+    dati.k=x.k; dati.mesi=p.mesi||null; dati.data=p.data||null; dati.blocco='tag_'+x.k;
+  } else {
+    var fase=(tipo==='ultimo')?'scadenza':tipo, pr=gxPrezzi(fase);
+    if(!(pr.listino>0)) return null;
+    var scad=(tipo==='ultimo')?(gxConsTs(cv)+365*86400000):(x.quando+pr.giorni*86400000);
+    var tok=tokVecchio||gxTok();
+    html=gxMailHtml(cv, fase, pr, scad, tok, tipo==='ultimo'); ogg=gxOggetto(cv, fase, tipo==='ultimo');
+    dati.prezzo=pr.prezzo; dati.listino=pr.listino; dati.scadenza=scad; dati.tok=tok; dati.blocco=tipo;
+    if(tipo==='scadenza'){ dati.provincia=gxProvincia(cv); }
+  }
+  var m=eaMsgPrepara({ to:em, subject:ogg, html:html });
+  return { id:gxCodaChiave(x), cv_id:String(cv.id), tipo:tipo, k:x.k||null, a:em, oggetto:m.subject, html:m.html, dati:dati, invia_dal:new Date(x.quando).toISOString() };
+}
+/* stesso segno sulla pratica che mette il server quando spedisce */
+function gxCodaApplica(g, x, r, ts){
+  var d=r.dati||{}, em=r.a;
+  if(r.tipo==='tag'){
+    g.tagAuto=g.tagAuto||{}; g.tagAuto[r.k]=Object.assign(g.tagAuto[r.k]||{}, { data:d.data||null, inviatoTs:ts, esito:'inviata', email:em, via:'server' });
+    x.automazioniLog=(x.automazioniLog||[]).concat([{ ts:ts, tipo:'mail_tagliando', via:'mail', esito:'automatico estensione ('+(d.mesi||'')+' mesi): inviata a '+em+' (server)' }]).slice(-20);
+    return;
+  }
+  var mail={ ts:ts, email:em, prezzo:d.prezzo, listino:d.listino, scadenza:d.scadenza, tok:d.tok, via:'server' };
+  if(r.tipo==='ultimo'){
+    g.scadenzaPrima=Object.assign({}, g.scadenza||{}); g.ultimo={ ts:ts, email:em };
+    g.scadenza=Object.assign(g.scadenza||{}, mail);
+  } else {
+    if(r.tipo==='scadenza') g.scadenza=Object.assign(g.scadenza||{}, { auto:true, provincia:d.provincia||'', decisa:'si', decisaTs:g.scadenza&&g.scadenza.decisaTs||ts });
+    if(r.tipo==='delibera') g.tentDel=g.tentDel||ts;
+    g[r.tipo]=Object.assign(g[r.tipo]||{}, mail);
+  }
+  x.automazioniLog=(x.automazioniLog||[]).concat([{ ts:ts, tipo:(r.tipo==='ultimo'?'gar_ext_ultimo':'gar_ext_'+r.tipo), via:'mail', esito:'inviata a '+em+' ('+d.prezzo+' €, server)' }]).slice(-20);
+}
+function gxCodaGiaSegnata(g, r){
+  if(r.tipo==='tag') return !!(g.tagAuto && g.tagAuto[r.k] && g.tagAuto[r.k].inviatoTs && g.tagAuto[r.k].esito==='inviata');
+  if(r.tipo==='ultimo') return !!(g.ultimo && g.ultimo.ts && !g.ultimo.errore);
+  return !!(g[r.tipo] && g[r.tipo].ts && !g[r.tipo].errore);
+}
+/* se la copia locale non ha ancora il segno del server, lo si mette */
+function gxCodaRiconcilia(righe){
+  var inv=righe.filter(function(r){ return r.stato==='inviata'; }); if(!inv.length) return;
+  var idx={}; (cvLoad()||[]).forEach(function(cv){ if(cv) idx[String(cv.id)]=cv; });
+  inv.forEach(function(r){
+    var cv=idx[String(r.cv_id)]; if(!cv) return;
+    if(gxCodaGiaSegnata(cv.garExt||{}, r)) return;
+    var ts=Date.parse(r.inviata_ts)||Date.now();
+    gxSalva(cv.id, function(g, x){ if(!gxCodaGiaSegnata(g, r)) gxCodaApplica(g, x, r, ts); });
+  });
+}
+function gxCodaSync(cb){
+  cb=cb||function(){};
+  var sb=null;
+  try{
+    if(!(typeof getCurrentRole==='function' && getCurrentRole()==='admin')){ cb(); return; }
+    sb=(typeof sbClient==='function')?sbClient():null;
+  }catch(e){}
+  if(!sb || _gxCodaInCorso){ cb(); return; }
+  _gxCodaInCorso=true;
+  var firmaPrima=gxCodaFirma();
+  var fine=function(){
+    _gxCodaInCorso=false;
+    /* si ridisegna Automazioni solo se e' cambiato qualcosa e non stai scrivendo */
+    try{ var w=document.getElementById('view-crm'), ae=document.activeElement;
+      if(gxCodaFirma()!==firmaPrima && _crmTab==='automazioni' && w && w.offsetParent!==null && !document.getElementById('gx-ant-mail') && !(ae && w.contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName))) crmTab('automazioni'); }catch(e){}
+    try{ cb(); }catch(e){}
+  };
+  var errore=function(e){ console.warn('gxCodaSync', e); fine(); };
+  sb.from('config').select('data').eq('id','coda_mail_battito').maybeSingle().then(function(rb){
+    try{ _gxCodaVivo=+((rb && rb.data && rb.data.data && rb.data.data.ts)||0); }catch(e){}
+    sb.from('coda_mail').select('id,cv_id,tipo,k,a,oggetto,dati,invia_dal,stato,tentativi,errore,inviata_ts,aggiornata_ts').order('invia_dal',{ ascending:false }).limit(2000).then(function(r){
+      if(r.error){ _gxCodaTabella=false; fine(); return; }
+      _gxCodaTabella=true; _gxCodaRighe=r.data||[];
+      try{ gxCodaRiconcilia(_gxCodaRighe); }catch(e){ console.warn('gxCodaRiconcilia', e); }
+      var esist={}; _gxCodaRighe.forEach(function(x){ esist[x.id]=x; });
+      var piano=gxSimula()?[]:gxCodaPiano(), vogliamo={}, scrivi=[], adesso=new Date().toISOString();
+      piano.forEach(function(x){
+        var id=gxCodaChiave(x), e=esist[id]; vogliamo[id]=1;
+        if(e && e.stato!=='in_coda' && e.stato!=='annullata') return;   /* inviata o in errore: non si tocca */
+        if(e && e.stato==='in_coda'){ var q0=Date.parse(e.invia_dal); if(q0<=Date.now() && x.quando<=Date.now()) x.quando=q0; }   /* gia' in coda: stessa ora, stessa scadenza */
+        var riga=gxCodaRiga(x, e && e.dati && e.dati.tok); if(!riga) return;
+        if(e && e.stato==='in_coda' && e.oggetto===riga.oggetto && e.a===riga.a && JSON.stringify(e.dati)===JSON.stringify(riga.dati) && Math.abs(Date.parse(e.invia_dal)-Date.parse(riga.invia_dal))<120000) return;
+        riga.stato='in_coda'; riga.errore=null; riga.tentativi=0; riga.aggiornata_ts=adesso; scrivi.push(riga);
+      });
+      var togli=_gxCodaRighe.filter(function(x){ return x.stato==='in_coda' && !vogliamo[x.id]; }).map(function(x){ return x.id; });
+      var passi=[];
+      for(var i=0;i<scrivi.length;i+=20) passi.push(sb.from('coda_mail').upsert(scrivi.slice(i,i+20)));
+      if(togli.length) passi.push(sb.from('coda_mail').update({ stato:'annullata', errore:'non più prevista (bloccata, pagata, cambiata o anteprima accesa)', aggiornata_ts:adesso }).in('id', togli).eq('stato','in_coda'));
+      if(!passi.length){ fine(); return; }
+      Promise.all(passi).then(function(rr){
+        rr.forEach(function(x){ if(x && x.error) console.warn('coda_mail', x.error.message); });
+        sb.from('coda_mail').select('id,cv_id,tipo,k,a,oggetto,dati,invia_dal,stato,tentativi,errore,inviata_ts,aggiornata_ts').order('invia_dal',{ ascending:false }).limit(2000).then(function(r2){ if(!r2.error) _gxCodaRighe=r2.data||[]; fine(); }, errore);
+      }, errore);
+    }, errore);
+  }, errore);
+}
+function gxCodaFirma(){ return String(_gxCodaTabella)+'|'+gxCodaServerVivo()+'|'+_gxCodaRighe.map(function(r){ return r.id+':'+r.stato+':'+r.invia_dal+':'+(r.tentativi||0); }).join(','); }
+try{ setTimeout(gxCodaSync, 15000); setInterval(gxCodaSync, 5*60000); }catch(e){}
+function gxCodaRiga1(id){ return _gxCodaRighe.filter(function(r){ return r.id===id; })[0]; }
+function gxOraDd(iso){ var d=new Date(iso); var oggi=new Date(); var stesso=d.toDateString()===oggi.toDateString(); return (stesso?'oggi':gxDd(d.getTime()))+' alle '+('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2); }
+/* sulla riga di "Partono" / "In arrivo": a che punto e' sul server */
+function gxCodaBadge(x){
+  if(!x || !x.fase || !x.cv || !_gxCodaTabella) return '';
+  var r=gxCodaRiga1(gxCodaChiave(x)); if(!r) return '';
+  if(r.stato==='in_coda'){
+    var t=Date.parse(r.invia_dal), dopo=t>Date.now();
+    return '<br><span style="color:#1a4fa0;font-weight:700;">⏳ In coda sul server'+(dopo?(': parte '+gxOraDd(r.invia_dal)):(gxCodaServerVivo()?': parte entro 5 minuti (lun–sab 9–19)':''))+(r.tentativi?(' · tentativo '+(r.tentativi+1)+', prima: '+cvEsc(r.errore||'')):'')+'</span>';
+  }
+  if(r.stato==='inviata') return '<br><span style="color:#166534;font-weight:700;">✅ Inviata '+gxOraDd(r.inviata_ts)+'</span>';
+  if(r.stato==='errore') return '<br><span style="color:#dc2626;font-weight:700;">❌ Non partita: '+cvEsc(r.errore||'')+'</span> <button onclick="gxCodaRiprova(\''+cvEsc(r.id)+'\')" style="padding:3px 8px;border-radius:6px;border:1px solid #fecaca;background:#fff;color:#dc2626;font-family:inherit;font-weight:800;font-size:11.5px;cursor:pointer;">Riprova</button>';
+  return '';
+}
+function gxCodaStatoHtml(a){
+  var n=a.manda.filter(function(x){ return x.fase && gxEmailOk(x.email); }).length;
+  var stato;
+  if(gxCodaServerVivo()){
+    var d=new Date(_gxCodaVivo);
+    stato='Le mail partono <b>dal server</b>, anche col gestionale chiuso: lun–sab 9:00–19:00, festivi compresi. Ultimo controllo del server alle '+('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)+'.';
+  } else if(_gxCodaTabella){
+    stato='<b style="color:#b45309;">Il server non risponde</b> (la funzione coda-mail non ha ancora girato): per ora le mail partono solo col gestionale aperto, in orario di apertura.';
+  } else {
+    stato='<b style="color:#b45309;">Invio dal server non ancora attivato</b>: per ora le mail partono solo col gestionale aperto, in orario di apertura.';
+  }
+  return stato+' Qui sotto quelle che partono oggi.'
+    +(n?('<div style="margin-top:8px;"><button onclick="gxMandaOra()" style="padding:8px 13px;border-radius:8px;border:none;background:#1a4fa0;color:#fff;font-family:inherit;font-weight:800;font-size:12.5px;cursor:pointer;">📨 Manda adesso ('+n+')</button> <span style="color:#64748b;">anche fuori orario e nei festivi</span></div>'):'');
+}
+/* chiama la funzione del server; forza = anche fuori orario */
+function gxCodaChiama(forza){
+  return fetch(GX_CODA_FN, { method:'POST', headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+EA_MSG_KEY, 'apikey':EA_MSG_KEY }, body:JSON.stringify({ forza:!!forza }) })
+    .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
+    .then(function(j){ if(!j || j.ok!==true) throw new Error((j&&j.errore)||'risposta non valida'); return j; });
+}
+function gxMandaOra(){
+  var l=gxAnteprima().manda.filter(function(x){ return x.fase && gxEmailOk(x.email); });
+  if(!l.length){ alert('Oggi non c’è nessuna mail da mandare.'); return; }
+  if(!confirm('Mando adesso le '+l.length+' mail di «Partono», anche se oggi siete chiusi?')) return;
+  if(typeof tcToastNew==='function') tcToastNew('📨 Invio in corso…', true);
+  gxCodaSync(function(){
+    if(!_gxCodaTabella){ gxMandaOraLocale(); return; }
+    gxCodaChiama(true).then(function(j){
+      if(typeof tcToastNew==='function') tcToastNew('✅ Inviate: '+(j.inviate||0)+(j.errori?(' · ❌ non partite: '+j.errori):'')+(j.annullate?(' · saltate: '+j.annullate):''), true);
+      setTimeout(function(){ gxCodaSync(); }, 1500);
+    }, function(e){ console.warn('coda-mail', e); gxMandaOraLocale(); });
+  });
+}
+/* ripiego se la funzione del server non c'e' ancora: le manda il gestionale, una alla volta */
+function gxMandaOraLocale(){
+  var l=gxAnteprima().manda.filter(function(x){ return x.fase && gxEmailOk(x.email); }), i=0, okN=0, koN=0;
+  var giro=function(){
+    if(i>=l.length){ if(typeof tcToastNew==='function') tcToastNew('✅ Inviate: '+okN+(koN?(' · ❌ non partite: '+koN+' (le vedi in rosso in Invii)'):''), true); try{ if(_crmTab==='automazioni') crmTab('automazioni'); }catch(e){} return; }
+    var x=l[i++];
+    gxInviaUna(x, function(err){ if(err) koN++; else okN++; setTimeout(giro, 1200); });
+  };
+  giro();
+}
+/* una mail, subito, senza guardare l'orario (stesse regole di gxControlla e gxCheckTagAuto) */
+function gxInviaUna(x, cb){
+  cb=cb||function(){};
+  var cv=x.cv, id=cv.id, now=Date.now();
+  if(x.fase==='tag'){
+    var k=x.k, em=String((cv.cliente&&cv.cliente.email)||'').trim(), p=gxTagPiano(cv).filter(function(s){ return s.k===k; })[0]||{};
+    gxSalva(id, function(g){ g.tagAuto=g.tagAuto||{}; g.tagAuto[k]={ data:p.data||null, tentativoTs:now }; });
+    var fine=function(esito){
+      gxSalva(id, function(gg, xx){ gg.tagAuto=gg.tagAuto||{}; gg.tagAuto[k]=Object.assign(gg.tagAuto[k]||{}, { inviatoTs:Date.now(), esito:esito, email:em });
+        xx.automazioniLog=(xx.automazioniLog||[]).concat([{ ts:Date.now(), tipo:'mail_tagliando', via:(esito==='inviata'?'mail':'errore'), k:k, esito:(esito==='inviata'?('automatico estensione ('+(p.mesi||'')+' mesi): inviata a '+em):esito) }]).slice(-20); });
+      cb(esito==='inviata'?null:esito);
+    };
+    if(!gxEmailOk(em)){ fine('manca l’email del cliente'); return; }
+    var ch='tagauto:'+id+':'+k;
+    eaPrenotaInvio(ch, function(ok){
+      if(!ok){ fine('inviata'); return; }
+      eaInviaMessaggio({ to:em, subject:'Promemoria tagliando – '+gxAuto(cv), html:gxTagMailHtml(cv) })
+        .then(function(r){ if(r && r.error){ eaLiberaInvio(ch); fine('errore invio: '+String(r.error).slice(0,80)); } else fine('inviata'); },
+              function(e){ eaLiberaInvio(ch); fine('errore invio: '+String((e&&e.message)||e).slice(0,80)); });
+    });
+    return;
+  }
+  if(x.fase==='ultimo'){
+    gxSalva(id, function(g){ g.ultimoTent=now; });
+    gxInvia(cv, 'scadenza', function(err){ if(err) gxSalva(id, function(gg){ gg.ultimo={ errore:err, ts:Date.now() }; }); cb(err); }, { ultimo:true, scad:gxConsTs(cv)+365*86400000 });
+    return;
+  }
+  if(x.fase==='scadenza'){
+    gxSalva(id, function(g){ g.scadenza=Object.assign(g.scadenza||{}, { auto:gxZonaAuto(cv), provincia:gxProvincia(cv), decisa:'si', decisaTs:now }); delete g.scadenza.errore; });
+    gxInvia(cv, 'scadenza', function(err){ if(err) gxSalva(id, function(gg){ gg.scadenza=Object.assign(gg.scadenza||{}, { errore:err }); }); cb(err); });
+    return;
+  }
+  if(x.fase==='delibera'){
+    gxSalva(id, function(g){ g.tentDel=now; });
+    gxInvia(cv, 'delibera', function(err){ if(err) gxSalva(id, function(gg){ gg.delibera={ ts:Date.now(), errore:err }; }); cb(err); });
+    return;
+  }
+  cb('tipo di mail sconosciuto');
+}
+/* errore registrato sulla pratica: compare in rosso in CRM > Automazioni > Invii */
+function gxLogErrore(cvId, tipo, msg){
+  try{ gxSalva(cvId, function(g, x){ x.automazioniLog=(x.automazioniLog||[]).concat([{ ts:Date.now(), tipo:tipo, via:'errore', esito:'non partita: '+msg }]).slice(-20); }); }catch(e){}
+}
+/* righe del server in errore, per l'elenco Invii */
+function gxCodaLogErrori(){
+  if(!_gxCodaRighe.length) return [];
+  var idx={}; (cvLoad()||[]).forEach(function(cv){ if(cv) idx[String(cv.id)]=cv; });
+  var tipi={ delibera:'gar_ext_delibera', scadenza:'gar_ext_scadenza', ultimo:'gar_ext_ultimo', tag:'mail_tagliando' };
+  return _gxCodaRighe.filter(function(r){ return r.stato==='errore' && idx[String(r.cv_id)]; }).map(function(r){
+    return { ts:Date.parse(r.aggiornata_ts)||Date.parse(r.invia_dal)||0, cv:idx[String(r.cv_id)], tipo:tipi[r.tipo]||r.tipo, via:'errore', esito:'server, '+(r.tentativi||0)+' tentativi: '+(r.errore||'errore'), codaId:r.id };
+  });
+}
+/* pulsante "Riprova" nell'elenco Invii, per le righe in rosso */
+function gxLogRiprovaBtn(v){
+  if(!v || v.via!=='errore') return '';
+  var st='border:1px solid #fecaca;background:#fff;color:#dc2626;border-radius:7px;padding:6px 10px;font-family:inherit;font-size:12px;font-weight:800;cursor:pointer;white-space:nowrap;';
+  if(v.codaId) return '<button onclick="gxCodaRiprova(\''+cvEsc(v.codaId)+'\')" style="'+st+'">Riprova</button>';
+  var tipi={ gar_ext_delibera:1, gar_ext_scadenza:1, gar_ext_ultimo:1, mail_tagliando:1 };
+  if(!tipi[v.tipo] || (v.tipo==='mail_tagliando' && !v.k)) return '';
+  var dopo=(v.cv.automazioniLog||[]).some(function(z){ return z && z.tipo===v.tipo && z.via!=='errore' && (z.ts||0)>(v.ts||0) && /inviata/.test(z.esito||''); });
+  if(dopo) return '<span style="font-size:12px;color:#166534;font-weight:700;white-space:nowrap;">✅ poi inviata</span>';
+  return '<button onclick="gxRiprovaLocale(\''+cvEsc(v.cv.id)+'\',\''+v.tipo+'\',\''+cvEsc(v.k||'')+'\')" style="'+st+'">Riprova</button>';
+}
+function gxCodaRiprova(id){
+  var sb=(typeof sbClient==='function')?sbClient():null; if(!sb) return;
+  sb.from('coda_mail').update({ stato:'in_coda', tentativi:0, errore:null, invia_dal:new Date().toISOString(), aggiornata_ts:new Date().toISOString() }).eq('id', id).then(function(r){
+    if(r && r.error){ alert('Non riesco a rimetterla in coda: '+r.error.message); return; }
+    if(typeof tcToastNew==='function') tcToastNew('🔁 Riprovo…', true);
+    gxCodaChiama(true).then(function(j){
+      if(typeof tcToastNew==='function') tcToastNew(j.inviate?'✅ Inviata':'❌ Ancora non partita: guarda il motivo in rosso', true);
+      gxCodaSync();
+    }, function(){ if(typeof tcToastNew==='function') tcToastNew('⏳ Rimessa in coda: parte al prossimo giro del server', true); gxCodaSync(); });
+  });
+}
+function gxRiprovaLocale(cvId, tipo, k){
+  var cv=cvLoad().filter(function(x){ return String(x.id)===String(cvId); })[0]; if(!cv) return;
+  var em=String((cv.cliente&&cv.cliente.email)||'').trim();
+  if(!gxEmailOk(em)){ alert('Il cliente non ha un’email valida: correggila nella scheda cliente e riprova.'); return; }
+  var fase={ gar_ext_delibera:'delibera', gar_ext_scadenza:'scadenza', gar_ext_ultimo:'ultimo', mail_tagliando:'tag' }[tipo];
+  if(!fase) return;
+  if(!confirm('Riprovo a mandare la mail a '+em+'?')) return;
+  gxSalva(cvId, function(g){
+    if(fase==='delibera' && g.delibera && g.delibera.errore){ delete g.delibera; delete g.tentDel; }
+    if(fase==='scadenza' && g.scadenza){ delete g.scadenza.errore; }
+    if(fase==='ultimo'){ if(g.ultimo && g.ultimo.errore) delete g.ultimo; delete g.ultimoTent; }
+    if(fase==='tag' && g.tagAuto && g.tagAuto[k]) delete g.tagAuto[k];
+  });
+  cv=cvLoad().filter(function(x){ return String(x.id)===String(cvId); })[0];
+  gxInviaUna({ cv:cv, fase:fase, k:k||undefined, email:em }, function(err){
+    if(typeof tcToastNew==='function') tcToastNew(err?('❌ Non partita: '+err):('✅ Inviata a '+em), true);
+    try{ if(_crmTab==='automazioni') crmTab('automazioni'); }catch(e){}
+  });
+}
+
 /* ===== VIDEO DELL'AUTO SU WHATSAPP, COL PREVENTIVO =====
    Un'ora dopo il preventivo (stesso momento della mail), se il cliente ha
    un cellulare e l'auto ha la versione WhatsApp del video, parte il modello
@@ -52205,12 +52513,13 @@ function crmRenderAutomazioni(){
   try{
     (cvLoad()||[]).forEach(function(cv){
       if(!cv) return;
-      (cv.automazioniLog||[]).forEach(function(v){ log.push({ ts:v.ts, cv:cv, tipo:v.tipo, via:v.via, esito:v.esito }); });
+      (cv.automazioniLog||[]).forEach(function(v){ log.push({ ts:v.ts, cv:cv, tipo:v.tipo, via:v.via, esito:v.esito, k:v.k }); });
       if(cv.waFatto && cv.waFattoTs) log.push({ ts:cv.waFattoTs, cv:cv, tipo:'wa_preventivo', via:'whatsapp', esito:'inviato' });
       if(cv.emailInviata && cv.emailInviataTs) log.push({ ts:cv.emailInviataTs, cv:cv, tipo:'mail_preventivo', via:'mail', esito:'inviata' });
       if(cv.recensione && cv.recensione.richiestaTs) log.push({ ts:cv.recensione.richiestaTs, cv:cv, tipo:'recensione', via:cv.recensione.via||'', esito:'richiesta' });
     });
   }catch(e){}
+  try{ log=log.concat(gxCodaLogErrori()); }catch(e){}
   log.sort(function(a,b){ return (b.ts||0)-(a.ts||0); });
   var nomi={ gar_ext_delibera:'Offerta garanzia 24 mesi (dopo delibera)', gar_ext_scadenza:'Offerta garanzia 24 mesi (prima della scadenza)', gar_ext_firma:'Estensione garanzia firmata online', gar_ext_ultimo:'Ultimo sollecito estensione garanzia', gar_ext_blocco:'Mail estensione garanzia bloccata/sbloccata', gar_ext_iv:'Estensione garanzia: intervento aperto', gar_ext_pagata:'Estensione garanzia: pagamento confermato', mail_tagliando:'Promemoria tagliando (mail)', garanzia_tagliando:'Garanzia Motore \u2014 tagliando', wa_preventivo:'WhatsApp preventivo', mail_preventivo:'Mail preventivo', recensione:'Richiesta recensione' };
   try{ h+=ml7Box(); }catch(e){}
@@ -52232,9 +52541,10 @@ function crmLogLista(){
   l.slice(0,_crmLogN).forEach(function(v){
     var manuale=(v.via==='manuale'), cl=v.cv.cliente||{}, tel=cl.telefono||'';
     h+='<div style="display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid #f1f5f9;font-size:13px;">'
-      +'<div style="width:9px;height:9px;border-radius:50%;background:'+(manuale?'#d97706':'#16a34a')+';flex:0 0 auto;"></div>'
+      +'<div style="width:9px;height:9px;border-radius:50%;background:'+(v.via==='errore'?'#dc2626':(manuale?'#d97706':'#16a34a'))+';flex:0 0 auto;"></div>'
       +'<div style="flex:1;min-width:0;"><b>'+E(nomi[v.tipo]||v.tipo)+'</b> \u2014 '+E(cvNomeCliente(cl)||'')+'<div style="color:#64748b;font-size:12px;">'+new Date(v.ts||0).toLocaleString('it-IT')+' \u00b7 '+E(v.via||'')+' \u00b7 '+E(v.esito||'')+'</div></div>'
       +((manuale && v.tipo==='garanzia_tagliando' && tel)?('<button onclick="waOpen('+JSON.stringify(tel).replace(/"/g,'&quot;')+','+JSON.stringify(cvGarTestoPromemoria(v.cv)).replace(/"/g,'&quot;')+')" style="border:none;background:#25D366;color:#fff;border-radius:7px;padding:6px 10px;font-family:inherit;font-size:12px;font-weight:800;cursor:pointer;">Manda ora</button>'):'')
+      +gxLogRiprovaBtn(v)
       +'</div>';
   });
   if(!l.length) h+='<div style="font-size:13px;color:#94a3b8;padding:8px 0;">Nessun invio trovato.</div>';
