@@ -13817,13 +13817,14 @@ var _ceGrG='m', _ceGrY=null;
 var CE_GR_PAR=[['valProd','Ricavi'],['ml','Margine lordo',1],['mlp','Margine lordo %',1],['gest','Costi di gestione',0,1],['ebitda','EBITDA',1],['utile','Utile',1]];
 function ceSerieAnno(y){
   var recs=ceLoad().filter(function(x){ return x && !x.deleted && x.dati && String(x.mese).slice(0,4)===String(y); }).sort(function(a,b){ return a.mese.localeCompare(b.mese); });
-  var v={ valProd:[], ml:[], gest:[], ebitda:[], utile:[] }, est=[], fine=0;
+  var v={ valProd:[], ml:[], gest:[], ebitda:[], utile:[], costi:[] }, est=[], fine=0;
   Object.keys(v).forEach(function(k){ for(var i=0;i<12;i++) v[k][i]=null; });
   var prec=null, mPrec=0;
   recs.forEach(function(x){ var r=ceRicl(x), m=+x.dati.a.slice(5,7); if(m<=mPrec) return;
     var span=m-mPrec, okRim=r.haRim && (!prec || prec.haRim);
-    var del=function(k){ var a=k==='gest'?(r.pers+r.strutt+r.finPass-r.finAtt):r[k], b=prec?(k==='gest'?(prec.pers+prec.strutt+prec.finPass-prec.finAtt):prec[k]):0; return a-b; };
-    Object.keys(v).forEach(function(k){ var need=(k==='ml'||k==='ebitda'||k==='utile'); if(need && !okRim) return; var d=del(k); for(var i=mPrec;i<m;i++) v[k][i]=d/span; });
+    var val=function(x,k){ return k==='gest'?(x.pers+x.strutt+x.finPass-x.finAtt):k==='costi'?(x.valProd+x.finAtt-x.utile):x[k]; };   /* costi = tutti i costi, rimanenze comprese */
+    var del=function(k){ return val(r,k)-(prec?val(prec,k):0); };
+    Object.keys(v).forEach(function(k){ var need=(k==='ml'||k==='ebitda'||k==='utile'||k==='costi'); if(need && !okRim) return; var d=del(k); for(var i=mPrec;i<m;i++) v[k][i]=d/span; });
     for(var j=mPrec;j<m;j++) est[j]=span>1;
     prec=r; mPrec=m; fine=m; });
   return { v:v, est:est, fine:fine, n:recs.length };
@@ -13859,6 +13860,81 @@ function ceGrafico(par, Sc, Sp, g, yc, yp){
   return '<div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px;">'+testa
     +'<div style="position:relative;"><div style="position:absolute;left:0;right:0;top:'+z.toFixed(1)+'px;border-top:1px solid #cbd5e1;"></div><div style="display:flex;gap:3px;">'+grp+'</div></div></div>';
 }
+
+/* ===== UTILE E COSTI NELLO STESSO GRAFICO (08/12/2026, Davide) =====
+   Colonne = utile del periodo (verdi; rosse se in perdita), anno scelto
+   contro anno prima (grigie). Linea = tutti i costi del periodo (viola;
+   tratteggiata = anno prima): costo del venduto con le rimanenze,
+   personale, struttura, ammortamenti, oneri finanziari, straordinari,
+   imposte. In pratica: ricavi + proventi finanziari - utile.
+   Utile e costi hanno scale diverse (i costi sono molto piu' grandi):
+   utile sull'asse di sinistra, costi su quello di destra.
+   Mese per mese o trimestre per trimestre. Servono le rimanenze. */
+var _ceUcG='m';
+function ceUcHtml(Sc, Sp, yc, yp){
+  var g=_ceUcG==='q'?'q':'m', E=f24E;
+  var uc=ceGrValori(Sc,'utile',g), cc=ceGrValori(Sc,'costi',g);
+  var up=Sp?ceGrValori(Sp,'utile',g):null, cp=Sp?ceGrValori(Sp,'costi',g):null;
+  var chip=function(v,t){ var on=g===v; return '<button onclick="_ceUcG=\''+v+'\';f24Render()" style="padding:6px 11px;border-radius:999px;border:1px solid '+(on?'#1a4fa0':'#cbd5e1')+';background:'+(on?'#1a4fa0':'#fff')+';color:'+(on?'#fff':'#334155')+';font-family:inherit;font-weight:700;font-size:12px;cursor:pointer;">'+t+'</button>'; };
+  var testa='<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;"><b style="font-size:14px;">Utile e costi '+E(yc)+(Sp?(' a confronto col '+E(yp)):'')+'</b><span style="display:flex;gap:6px;">'+chip('m','Mese per mese')+chip('q','Trimestre per trimestre')+'</span></div>';
+  var vals=function(a){ return (a||[]).map(function(o){ return o.v; }).filter(function(x){ return x!=null; }); };
+  var uAll=vals(uc).concat(vals(up)), cAll=vals(cc).concat(vals(cp));
+  if(!uAll.length && !cAll.length) return '<div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px;margin-bottom:10px;">'+testa+'<div style="font-size:12.5px;color:#94a3b8;padding:30px 0;text-align:center;">Servono le rimanenze dei mesi per calcolare utile e costi.</div></div>';
+  /* scale con numeri tondi: utile a sinistra, costi a destra, lo zero
+     dei due assi sulla stessa riga */
+  var tondo=function(x){ if(x<=0) return 1; var e=Math.pow(10,Math.floor(Math.log10(x))), f=x/e; return (f<=1?1:f<=2?2:f<=2.5?2.5:f<=5?5:10)*e; };
+  var uMx0=Math.max(0,Math.max.apply(null,uAll.concat([0]))), uMn0=Math.min(0,Math.min.apply(null,uAll.concat([0])));
+  var stepU=tondo(((uMx0-uMn0)||1)/4), nSu=Math.max(1,Math.ceil(uMx0/stepU)), nGiu=Math.ceil(-uMn0/stepU);
+  var uMx=nSu*stepU, uMn=-nGiu*stepU;
+  var stepC=tondo(Math.max.apply(null,cAll.concat([1]))/nSu); while(stepC*nSu<Math.max.apply(null,cAll.concat([1]))) stepC=tondo(stepC*1.01);
+  var cMx=stepC*nSu;
+  var mob=(window.innerWidth||1000)<600;
+  var W=mob?400:680, H=mob?250:270, L=mob?44:58, R=mob?46:62, T=14, B=g==='q'?(mob?52:58):34, pw=W-L-R, ph=H-T-B, n=uc.length, slot=pw/n;
+  var yU=function(v){ return T+(uMx-v)/(uMx-uMn)*ph; }, y0=yU(0), yC=function(v){ return y0-(v/cMx)*(y0-T); };
+  var fs=mob?10:11;
+  var k=function(v){ return (v<0?'−':'')+ceK(v).replace(' mila','k').replace(' mln','M').replace(' €','€'); };
+  var s='<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;height:auto;display:block;font-family:inherit;" xmlns="http://www.w3.org/2000/svg">';
+  /* griglia e assi */
+  for(var t=-nGiu;t<=nSu;t++){ var vu=t*stepU, y=yU(vu);
+    s+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+y.toFixed(1)+'" y2="'+y.toFixed(1)+'" stroke="#eef2f7"/>'
+      +'<text x="'+(L-5)+'" y="'+(y+4).toFixed(1)+'" text-anchor="end" font-size="'+fs+'" fill="#16a34a">'+k(vu)+'</text>'
+      +(t>=0?('<text x="'+(W-R+5)+'" y="'+(y+4).toFixed(1)+'" font-size="'+fs+'" fill="#7c3aed">'+k(t*stepC)+'</text>'):''); }
+  s+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+y0.toFixed(1)+'" y2="'+y0.toFixed(1)+'" stroke="#94a3b8"/>';
+  /* colonne dell'utile */
+  var bw=slot*(Sp?0.34:0.5);
+  var col=function(o, x, base, prev){ if(!o || o.v==null) return '';
+    var y1=yU(Math.max(0,o.v)), y2=yU(Math.min(0,o.v)), hh=Math.max(1,y2-y1);
+    var c=prev?'#cbd5e1':(o.v<0?'#dc2626':'#16a34a');
+    return '<rect x="'+x.toFixed(1)+'" y="'+y1.toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+hh.toFixed(1)+'" rx="2" fill="'+c+'"'+(o.est&&!prev?' fill-opacity=".6"':'')+'><title>Utile '+base+': '+ceEu0(o.v)+(o.est?' (stimato)':'')+'</title></rect>'; };
+  uc.forEach(function(o,i){ var cx=L+slot*i+slot/2;
+    if(up) s+=col(up[i], cx-bw-1, uc[i].et+' '+yp, true);
+    s+=col(o, up?cx+1:cx-bw/2, o.et+' '+yc, false);
+    s+='<text x="'+cx.toFixed(1)+'" y="'+(T+ph+15)+'" text-anchor="middle" font-size="'+fs+'" fill="#475569">'+E(mob&&g==='m'?o.et.slice(0,1):o.et)+'</text>';
+    if(g==='q'){ s+='<text x="'+cx.toFixed(1)+'" y="'+(T+ph+31)+'" text-anchor="middle" font-size="'+fs+'" font-weight="700" fill="'+(o.v!=null&&o.v<0?'#dc2626':'#166534')+'">'+(o.v==null?'—':'utile '+k(o.v))+'</text>'
+      +'<text x="'+cx.toFixed(1)+'" y="'+(T+ph+46)+'" text-anchor="middle" font-size="'+fs+'" fill="#7c3aed">'+(cc[i].v==null?'':'costi '+k(cc[i].v))+'</text>'; }
+  });
+  /* linee dei costi */
+  var linea=function(a, colr, tratt, anno){ if(!a) return ''; var pts=[], seg='', out='';
+    a.forEach(function(o,i){ var x=L+slot*i+slot/2; if(o.v==null){ if(pts.length>1) out+='<polyline points="'+pts.join(' ')+'" fill="none" stroke="'+colr+'" stroke-width="2.5"'+(tratt?' stroke-dasharray="5 4"':'')+' stroke-linejoin="round"/>'; pts=[]; return; }
+      pts.push(x.toFixed(1)+','+yC(o.v).toFixed(1));
+      seg+='<circle cx="'+x.toFixed(1)+'" cy="'+yC(o.v).toFixed(1)+'" r="'+(tratt?2.5:3.5)+'" fill="'+(tratt?'#fff':colr)+'" stroke="'+colr+'" stroke-width="1.5"><title>Costi '+E(o.et)+' '+anno+': '+ceEu0(o.v)+(o.est?' (stimato)':'')+'</title></circle>'; });
+    if(pts.length>1) out+='<polyline points="'+pts.join(' ')+'" fill="none" stroke="'+colr+'" stroke-width="2.5"'+(tratt?' stroke-dasharray="5 4"':'')+' stroke-linejoin="round"/>';
+    return out+seg; };
+  s+=linea(cp, '#c4b5fd', true, yp)+linea(cc, '#7c3aed', false, yc);
+  s+='</svg>';
+  var leg='<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:11.5px;color:#475569;margin-top:6px;">'
+    +'<span><b style="display:inline-block;width:10px;height:10px;background:#16a34a;border-radius:2px;"></b> Utile '+E(yc)+' (rosso se in perdita)</span>'
+    +(Sp?'<span><b style="display:inline-block;width:10px;height:10px;background:#cbd5e1;border-radius:2px;"></b> Utile '+E(yp)+'</span>':'')
+    +'<span><b style="display:inline-block;width:16px;height:0;border-top:3px solid #7c3aed;vertical-align:middle;"></b> Tutti i costi '+E(yc)+'</span>'
+    +(Sp?'<span><b style="display:inline-block;width:16px;height:0;border-top:3px dashed #c4b5fd;vertical-align:middle;"></b> Tutti i costi '+E(yp)+'</span>':'')
+    +'</div>';
+  /* totali sui periodi con il dato */
+  var tot=function(a){ var t=0, c=0; (a||[]).forEach(function(o){ if(o.v!=null){ t+=o.v; c++; } }); return c?t:null; };
+  var tu=tot(uc), tcst=tot(cc);
+  var riass='<div style="font-size:12px;color:#475569;margin-top:6px;">'+(tu!=null?('Utile '+E(yc)+' nei periodi con il dato: <b style="color:'+(tu<0?'#dc2626':'#166534')+';">'+ceEu0(tu)+'</b>'):'')+(tcst!=null?(' · costi: <b style="color:#7c3aed;">'+ceEu0(tcst)+'</b>'):'')
+    +'. Scala dell’utile a sinistra (verde), scala dei costi a destra (viola): i costi sono molto più grandi dell’utile. Tocca una colonna o un punto per il valore esatto.'+((Sc.est||[]).some(function(x){ return x; })?' Le colonne pi\u00f9 chiare sono stimate: in quei mesi manca il conto economico, il periodo \u00e8 diviso in parti uguali.':'')+' Mancano i periodi senza rimanenze.</div>';
+  return '<div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px;margin-bottom:10px;">'+testa+s+leg+riass+'</div>';
+}
 function ceGraficiHtml(annoSel){
   var E=f24E, anni={}; ceLoad().forEach(function(x){ if(x && !x.deleted && x.dati) anni[String(x.mese).slice(0,4)]=1; });
   var la=Object.keys(anni).sort().reverse(); if(!la.length) return '';
@@ -13868,6 +13944,7 @@ function ceGraficiHtml(annoSel){
   var h='<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">'+chip('m','Mensile')+chip('q','Trimestrale')+chip('s','Semestrale')+chip('a','Annuale')+chip('p','Progressivo')
     +'<span style="flex:1;"></span><select onchange="_ceGrY=this.value;f24Render()" style="padding:6px 9px;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;font-weight:700;font-size:12.5px;">'+la.map(function(y){ return '<option'+(y===yc?' selected':'')+'>'+y+'</option>'; }).join('')+'</select></div>'
     +'<div style="display:flex;gap:14px;font-size:11.5px;color:#475569;margin-bottom:10px;flex-wrap:wrap;"><span><b style="display:inline-block;width:10px;height:10px;background:#1a4fa0;border-radius:2px;"></b> '+yc+'</span>'+(Sp?'<span><b style="display:inline-block;width:10px;height:10px;background:#cbd5e1;border-radius:2px;"></b> '+yp+'</span>':'<span style="color:#b45309;">nessun dato '+yp+' da confrontare</span>')+'<span>barre a righe = stimate (mesi mancanti divisi in parti uguali)</span></div>'
+    +ceUcHtml(Sc, Sp, yc, yp)
     +'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;">'+CE_GR_PAR.map(function(q){ return ceGrafico(q, Sc, Sp, _ceGrG, yc, yp); }).join('')+'</div>';
   var note=[];
   if(Sp && Sp.n===1 && Sp.fine===12 && _ceGrG!=='a') note.push('Del '+yp+' c’è solo il conto economico di fine anno: i mesi sono la media (anno diviso 12). Caricando i mesi del '+yp+' il confronto diventa reale.');
@@ -24075,6 +24152,42 @@ function prnRichiesteRender(){
     +'</div>';
 }
 
+/* 08/12/2026 (Davide): il link nella mail del tagliando apre il modulo gia'
+   compilato con i dati del cliente (nome, telefono, email, targa, lavoro).
+   Es. https://auto.europaautosrl.it/?prenota=tag&nome=...&targa=...
+   Il cliente puo' correggere tutto prima di mandare. */
+var PRN_URL_SITO='https://auto.europaautosrl.it/';
+function gxPrenotaLink(cv){
+  var cl=(cv&&cv.cliente)||{}, a=(cv&&cv.autoSnapshot)||{}, q=['prenota=tag'];
+  var add=function(k,v){ v=String(v||'').trim(); if(v) q.push(k+'='+encodeURIComponent(v)); };
+  try{ add('nome', (typeof cvNomeCliente==='function')?cvNomeCliente(cl):((cl.cognome||'')+' '+(cl.nome||''))); }catch(e){}
+  add('tel', cl.telefono||cl.cellulare||''); add('email', cl.email||'');
+  add('targa', (cv&&cv.nuovaTarga)||a.targa||'');
+  add('lavoro', 'Tagliando');
+  return PRN_URL_SITO+'?'+q.join('&');
+}
+function gxPrenotaBottone(cv, testo){
+  var u=String(gxPrenotaLink(cv)).replace(/&/g,'&amp;').replace(/"/g,'&quot;');
+  return '<div style="text-align:center;margin:16px 0 4px;"><a href="'+u+'" target="_blank" style="display:inline-block;background:#1a4fa0;color:#ffffff;text-decoration:none;font-weight:800;font-size:16px;line-height:1.2;padding:14px 26px;border-radius:10px;">📅 '+(testo||'Prenota online')+'</a></div>';
+}
+/* il tasto verde: apre WhatsApp col messaggio gia' scritto */
+function gxWhatsappBottone(cv, testo){
+  var a=(cv&&cv.autoSnapshot)||{}, auto=String(((a.marca||'')+' '+(a.modello||'')).trim()||(cv&&cv.autoDesc)||'auto'), targa=(cv&&cv.nuovaTarga)||a.targa||'';
+  var msg='Buongiorno, vorrei prenotare il tagliando della mia '+auto+(targa?(' targa '+targa):'')+'.';
+  var num=(typeof EA_WA_NUM!=='undefined' && EA_WA_NUM)||'39029181820';
+  var u=('https://wa.me/'+num+'?text='+encodeURIComponent(msg)).replace(/&/g,'&amp;').replace(/"/g,'&quot;');
+  return '<div style="text-align:center;margin:6px 0 4px;"><a href="'+u+'" target="_blank" style="display:inline-block;background:#25d366;color:#ffffff;text-decoration:none;font-weight:800;font-size:16px;line-height:1.2;padding:14px 26px;border-radius:10px;">💬 '+(testo||'Scrivici su WhatsApp')+'</a></div>';
+}
+function prnPrecompila(){
+  var q=location.search||'';
+  var v=function(k){ var m=q.match(new RegExp('[?&]'+k+'=([^&]*)')); if(!m) return ''; try{ return decodeURIComponent(m[1].replace(/\+/g,' ')); }catch(e){ return m[1]; } };
+  var metti=function(id, val){ var el=document.getElementById(id); if(!el || !val || el.value) return;
+    if(el.tagName==='SELECT'){ for(var i=0;i<el.options.length;i++){ if(el.options[i].value===val || el.options[i].text===val){ el.selectedIndex=i; break; } } }
+    else el.value=val;
+    try{ el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true})); }catch(e){} };
+  metti('prn_nome', v('nome')); metti('prn_tel', v('tel')); metti('prn_email', v('email'));
+  metti('prn_targa', String(v('targa')).toUpperCase()); metti('prn_lavoro', v('lavoro'));
+}
 /* Il link da mettere nel pulsante del template WhatsApp. */
 function prnLink(codice){
   try{
@@ -24088,7 +24201,7 @@ function prnLink(codice){
     var q=(location.search||''); var m=q.match(/[?&]prenota=([^&]*)/);
     if(!m) return;
     var cod=decodeURIComponent(m[1]||'');
-    var avvia=function(){ try{ prnClientOpen(cod); }catch(e){} };
+    var avvia=function(){ try{ prnClientOpen(cod); }catch(e){} try{ prnPrecompila(); }catch(e){} };
     if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', avvia);
     else setTimeout(avvia, 0);
   }catch(e){}
@@ -34285,7 +34398,10 @@ function cvTagMailHtml(cv){
     +'<p>\u00e8 arrivato il momento del <b>tagliando</b> della tua <b>'+docEsc(auto)+'</b>'+(targa?(' ('+docEsc(targa)+')'):'')+(cons?(', che hai ritirato da noi il '+cons):'')+'.</p>'
     +'<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:16px 18px;margin:16px 0;">'
       +'<div style="font-size:16px;font-weight:800;color:#1a4fa0;margin-bottom:6px;">\uD83D\uDD27 Prenota il tagliando</div>'
-      +'<div style="font-size:14.5px;color:#0f172a;line-height:1.55;">Chiamaci o scrivici su WhatsApp allo <b>02 9181820</b>: fissiamo insieme il giorno che ti \u00e8 pi\u00f9 comodo.</div>'
+      +'<div style="font-size:14.5px;color:#0f172a;line-height:1.55;">Scegli online il giorno e la fascia oraria: ti confermiamo noi l’appuntamento.</div>'
+      +gxPrenotaBottone(cv, 'Prenota il tagliando')
+      +'<div style="text-align:center;font-size:13.5px;color:#475569;margin:10px 0 2px;">oppure, se preferisci,</div>'
+      +gxWhatsappBottone(cv, 'Scrivici su WhatsApp')
     +'</div>'
     +(gar?'<p style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:12px 14px;color:#92400e;">\uD83D\uDEE1\uFE0F <b>Garanzia:</b> per mantenerla valida la manutenzione va eseguita alle scadenze previste. Non aspettare troppo!</p>':'')
     +'<p>Una manutenzione regolare mantiene l\u2019auto sicura, affidabile e conserva il suo valore nel tempo.</p>'
@@ -34374,7 +34490,10 @@ function gxTagMailHtml(cv){
     +'<p style="margin:0 0 12px;">Le ricordiamo che si avvicina il momento del <b>tagliando</b> della Sua <b>'+E(auto)+'</b>'+(targa?(' (targa '+E(targa)+')'):'')+(c?(', ritirata presso Europa Auto il '+E(gxDd(c))):'')+'.</p>'
     +'<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:16px 18px;margin:16px 0;">'
       +'<div style="font-size:16px;font-weight:800;color:#1a4fa0;margin-bottom:6px;">Prenoti il tagliando'+(ann?(' entro il '+E(gxDd(ann))):'')+'</div>'
-      +'<div style="font-size:14.5px;color:#0f172a;line-height:1.55;">Può contattarci al numero <b>02 9181820</b>, anche via WhatsApp: concorderemo insieme la data più comoda.</div>'
+      +'<div style="font-size:14.5px;color:#0f172a;line-height:1.55;">Scelga online il giorno e la fascia oraria: Le confermeremo noi l’appuntamento.</div>'
+      +gxPrenotaBottone(cv, 'Prenota il tagliando')
+      +'<div style="text-align:center;font-size:13.5px;color:#475569;margin:10px 0 2px;">oppure, se preferisce,</div>'
+      +gxWhatsappBottone(cv, 'Ci scriva su WhatsApp')
     +'</div>'
     +(g.pagataTs?'<p style="margin:0 0 12px;">Le ricordiamo che, per mantenere valida l\u2019estensione di garanzia, la manutenzione periodica deve essere eseguita presso la nostra officina nei tempi previsti dal costruttore.</p>'
       :'<p style="margin:0 0 12px;">Una manutenzione regolare, eseguita nei tempi previsti dal costruttore, mantiene il veicolo sicuro e affidabile e ne preserva il valore nel tempo.</p>')
@@ -34476,7 +34595,7 @@ function gxCodaRiga(x, tokVecchio){
   if(tipo==='tag'){
     var p=gxTagPiano(cv).filter(function(s){ return s.k===x.k; })[0]||{};
     html=gxTagMailHtml(cv); ogg='Promemoria tagliando – '+gxAuto(cv);
-    dati.k=x.k; dati.mesi=p.mesi||null; dati.data=p.data||null; dati.blocco='tag_'+x.k;
+    dati.k=x.k; dati.mesi=p.mesi||null; dati.data=p.data||null; dati.blocco='tag_'+x.k; dati.v='prenota-whatsapp';   /* cambia la versione: le mail gia' in coda si rifanno col link */
   } else {
     var fase=(tipo==='ultimo')?'scadenza':tipo, pr=gxPrezzi(fase);
     if(!(pr.listino>0)) return null;
