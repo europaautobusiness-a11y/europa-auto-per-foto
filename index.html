@@ -14167,7 +14167,8 @@ function ceAnalisiHtml(){
    su questo schermo (per quando qualcuno guarda). */
 var CE_HIDE_KEY='ea_ce_nascosto', CE_BLUR_KEY='ea_ce_oscura';
 function ceNascosto(){ try{ return localStorage.getItem(CE_HIDE_KEY)==='1'; }catch(e){ return false; } }
-function ceTabs(){ var t=[['versamenti','Versamenti'],['mesi','Per mese'],['codici','Per codice tributo']]; try{ if(ceAdmin()) t.push(['prev','\uD83D\uDD2E Previsione '+((_f24Anno||new Date().getFullYear())+1)]); }catch(e){} if(!ceNascosto()) t.push(['ce','📊 Conto economico']); return t; }
+function ceTabs(){ var t=[['versamenti','Versamenti'],['mesi','Per mese'],['codici','Per codice tributo']]; try{ if(ceAdmin()) t.push(['prev','\uD83D\uDD2E Previsione '+((_f24Anno||new Date().getFullYear())+1)]); }catch(e){}
+  try{ if(ceAdmin()) t.push(['ctrl','🔎 Doppio controllo']); }catch(e){} if(!ceNascosto()) t.push(['ce','📊 Conto economico']); return t; }
 function ceNascostoApplica(){
   var on=ceNascosto(), nome=on?'F24':'F24 e conto economico';
   try{ SIDEBAR_TITLES.f24=nome; }catch(e){}
@@ -14322,6 +14323,7 @@ function f24Render(){
   if(_f24Tab==='mesi') h+=f24HtmlMesi(anno, lAnno, lPrec);
   else if(_f24Tab==='codici') h+=f24HtmlCodici(anno, lAnno);
   else if(_f24Tab==='prev' && ceAdmin()) h+=f24HtmlPrevisione(anno, lAnno);
+  else if(_f24Tab==='ctrl' && ceAdmin()) h+=f24HtmlControllo(anno);
   else h+=f24HtmlVersamenti(lAnno);
   h+='</div>';
   if(ceNascosto() && ceAdmin()) h+='<div style="max-width:1200px;margin:18px auto 0;text-align:right;"><button onclick="ceNascondi(false)" title="Rimetti la parte nascosta" style="padding:4px 9px;border-radius:6px;border:1px solid #e2e8f0;background:transparent;color:#94a3b8;font-family:inherit;font-size:11px;cursor:pointer;">Ripristina</button></div>';
@@ -14422,6 +14424,157 @@ function f24HtmlPrevisione(anno, l){
     +'<div style="font-size:11.5px;color:#64748b;margin-top:6px;">In rosso giugno (saldo e 1° acconto IRES/IRAP, IMU, diritto camerale) e novembre (2° acconto). Le scadenze esatte e le rateizzazioni le decide il commercialista.</div></div>';
   h+='<div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px 16px;font-size:12.5px;color:#475569;"><b>Aliquote usate</b> · IRES <input value="'+String(al.ires).replace('.',',')+'" onchange="f24AliqSalva(\'ires\',this.value)" style="width:52px;padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;font-family:inherit;font-weight:700;">% · IRAP <input value="'+String(al.irap).replace('.',',')+'" onchange="f24AliqSalva(\'irap\',this.value)" style="width:52px;padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;font-family:inherit;font-weight:700;">%'
     +'<div style="margin-top:6px;font-size:11.5px;color:#64748b;">È una stima per organizzare la cassa: IRES e IRAP sono calcolate sull’utile e sul risultato operativo senza le variazioni fiscali (costi indeducibili, deduzioni del personale, perdite pregresse). I numeri esatti li calcola il commercialista.</div></div>';
+  return h;
+}
+
+/* ===== DOPPIO CONTROLLO DAGLI F24 (10/12/2026, Davide) =====
+   Dai codici tributo pagati si risale a quanto l'azienda ha guadagnato e
+   speso, e lo si confronta col conto economico:
+   - IRES (2001, 2002 acconti; 2003 saldo): imposta dell'anno = acconti
+     dell'anno + saldo pagato l'anno dopo -> utile imponibile = imposta / 24%.
+     Se il saldo non c'e' ancora: gli acconti dell'anno dopo (metodo storico
+     = 100% dell'imposta dell'anno prima).
+   - IRAP (3812, 3813 acconti; 3800 saldo): stessa cosa / 3,9%.
+   - Dipendenti: contributi INPS (DM10), ritenute IRPEF (1001, 1002, 1012,
+     meno i rimborsi 730), addizionali (3802, 3847, 3848), INAIL -> stipendi
+     lordi, netto in busta, TFR e costo azienda.
+   - Collaboratori: ritenute 1040 (20%) e agenti 1038 (23% sul 50%).
+   Anno di un versamento: la colonna "Rif." dell'F24 se c'e'; se no, per le
+   imposte sui redditi l'anno del pagamento (acconti) o quello prima (saldo),
+   per stipendi e contributi il mese prima del pagamento (lo stipendio di
+   dicembre si paga a gennaio).
+   Sono stime: l'imponibile fiscale non e' l'utile di bilancio (costi non
+   deducibili, deduzioni, perdite degli anni prima, crediti d'imposta). */
+var F24_CTRL_DEF={ ires:24, irap:3.9, inpsAz:29.8, inpsDip:9.19, tfr:6.91 };
+function f24CtrlPar(){ var d=Object.assign({}, F24_CTRL_DEF); try{ var x=JSON.parse(localStorage.getItem('ea_f24_ctrl')||'{}'); Object.keys(d).forEach(function(k){ if(x[k]!=null && !isNaN(+x[k])) d[k]=+x[k]; }); var a=f24Aliq(); d.ires=a.ires; d.irap=a.irap; }catch(e){} return d; }
+function f24CtrlParSalva(k,v){
+  var n=parseFloat(String(v).replace(',','.')); if(isNaN(n)) return;
+  if(k==='ires'||k==='irap'){ f24AliqSalva(k, n); return; }
+  var x={}; try{ x=JSON.parse(localStorage.getItem('ea_f24_ctrl')||'{}')||{}; }catch(e){} x[k]=n;
+  try{ localStorage.setItem('ea_f24_ctrl', JSON.stringify(x)); }catch(e){} f24Render();
+}
+/* anno e mese di riferimento della riga: dalla colonna Rif., se no dalla data */
+function f24CtrlRif(r, m){
+  var s=String(r.rif||'').trim(), x=s.match(/^(\d{1,2})\s*[\/\-.]\s*(\d{4})$/), y=s.match(/^(\d{4})$/);
+  if(x) return { anno:+x[2], mese:+x[1], daRif:true };
+  if(y) return { anno:+y[1], mese:null, daRif:true };
+  return { anno:null, mese:null, daRif:false, pAnno:+String(m.data).slice(0,4), pMese:+String(m.data).slice(5,7) };
+}
+function f24CtrlDati(){
+  var out={ ires:{}, irap:{}, pers:{} };   /* chiavi = anno */
+  var add=function(o, anno, k, v, mese){ if(!anno) return; var a=o[anno]=o[anno]||{ mesi:{} }; a[k]=(a[k]||0)+v; if(mese) a.mesi[mese]=1; };
+  f24Load().forEach(function(m){ if(!m || m.deleted || !m.data) return;
+    (m.righe||[]).forEach(function(r){
+      var c=String(r.codice||'').trim().toUpperCase(), deb=f24Num(r.debito), cre=f24Num(r.credito), cat=f24Cat(r), rf=f24CtrlRif(r, m);
+      var annoImp=function(saldo){ return rf.anno || (saldo?rf.pAnno-1:rf.pAnno); };
+      var comp=function(){ if(rf.anno) return { a:rf.anno, m:rf.mese }; var mm=rf.pMese-1, aa=rf.pAnno; if(mm<1){ mm=12; aa--; } return { a:aa, m:mm }; };
+      /* le imposte si contano a debito: un credito usato in compensazione e' comunque un pagamento */
+      if(c==='2001'||c==='2002') add(out.ires, annoImp(false), 'acc', deb);
+      else if(c==='2003') add(out.ires, annoImp(true), 'saldo', deb);
+      else if(c==='3812'||c==='3813') add(out.irap, annoImp(false), 'acc', deb);
+      else if(c==='3800') add(out.irap, annoImp(true), 'saldo', deb);
+      else {
+        var k=null;
+        if(c==='DM10') k='inps';
+        else if(c==='1001'||c==='1002'||c==='1012') k='rit';
+        else if(c==='1631'||c==='1627') k='rimb';
+        else if(c==='3802'||c==='3847'||c==='3848') k='add';
+        else if(r.sezione==='inail' || cat==='INAIL') k='inail';
+        else if(c==='1040') k='rit1040';
+        else if(c==='1038') k='rit1038';
+        else if(c==='CXX') k='gs';
+        else if(c==='CF'||c==='CP'||c==='AF'||c==='AP') k='tit';
+        if(!k) return;
+        var t=comp(), v=(k==='rimb')?(cre||deb):(deb-cre);
+        if(k==='inail' || k==='tit'){ t={ a:rf.anno||rf.pAnno, m:null }; }   /* premi e contributi fissi: anno del pagamento */
+        add(out.pers, t.a, k, v, (k==='inps'||k==='rit')?t.m:null);
+      }
+    }); });
+  return out;
+}
+/* conto economico dell'anno con le rimanenze: il piu' completo */
+function f24CtrlCe(anno){
+  if(typeof ceNascosto==='function' && ceNascosto()) return null;
+  var best=null;
+  try{ ceLoad().filter(function(x){ return x && !x.deleted && x.dati && String(x.mese).slice(0,4)===String(anno); }).forEach(function(x){ var r=ceRicl(x); if(r && (!best || r.mesi>best.mesi || (r.mesi===best.mesi && r.haRim && !best.haRim))) best=r; }); }catch(e){}
+  return best;
+}
+function f24HtmlControllo(anno){
+  var E=f24E, P=f24CtrlPar(), D=f24CtrlDati(), ce=f24CtrlCe(anno), eu=ceEu0, pc=function(x){ return (Math.round(x*10)/10).toString().replace('.',',')+'%'; };
+  var box=function(tit, corpo){ return '<div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px 16px;margin-bottom:14px;"><div style="font-weight:800;font-size:15px;margin-bottom:10px;">'+tit+'</div>'+corpo+'</div>'; };
+  var riga=function(n, v, nota, forte){ return '<tr style="border-top:1px solid #eef2f7;'+(forte?'font-weight:900;background:#f8fafc;':'')+'"><td style="padding:7px 4px;">'+n+(nota?('<div style="font-size:11px;color:#94a3b8;font-weight:400;line-height:1.35;">'+nota+'</div>'):'')+'</td><td style="padding:7px 4px;text-align:right;white-space:nowrap;">'+v+'</td></tr>'; };
+  var tab=function(r){ return '<table style="width:100%;border-collapse:collapse;font-size:13px;">'+r+'</table>'; };
+  var confronto=function(stima, vero, nomeVero, bene){
+    if(vero==null) return '<div style="margin-top:8px;font-size:12px;color:#94a3b8;">Per il confronto serve il conto economico del '+anno+' con le rimanenze.</div>';
+    var d=stima-vero, rel=vero?Math.abs(d)/Math.abs(vero):1, ok=rel<=0.15;
+    return '<div style="margin-top:10px;padding:9px 11px;border-radius:9px;font-size:12.5px;background:'+(ok?'#f0fdf4':'#fffbeb')+';border:1px solid '+(ok?'#bbf7d0':'#fde68a')+';color:'+(ok?'#166534':'#92400e')+';">'
+      +(ok?'✅ ':'⚠️ ')+'Conto economico'+(ce&&ce.mesi<12?(' ('+ce.mesi+' mesi, portato a 12)'):'')+': <b>'+eu(vero)+'</b> di '+nomeVero+'. Dagli F24: <b>'+eu(stima)+'</b> → differenza '+(d>=0?'+':'−')+eu(Math.abs(d)).replace('−','')+' ('+Math.round(rel*100)+'%). '+(ok?'I numeri tornano.':bene)+'</div>';
+  };
+  var k12=ce?12/ce.mesi:0;
+  var h='<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:10px 14px;margin-bottom:14px;font-size:12.5px;color:#1e3a8a;">Dai codici tributo degli F24 risalgo a utile e costo del personale del <b>'+anno+'</b> e li confronto con il conto economico. Sono stime: servono a capire se i numeri si somigliano, non sostituiscono il bilancio. Per il '+anno+' servono anche gli F24 del '+(anno+1)+' (saldo IRES e IRAP a giugno, stipendi di dicembre a gennaio).</div>';
+
+  /* ---- UTILE DA IRES ---- */
+  var I=D.ires[anno]||{}, In=D.ires[anno+1]||{}, impIres=null, come='';
+  if(I.saldo!=null){ impIres=(I.acc||0)+I.saldo; come='acconti '+anno+' '+eu(I.acc||0)+' + saldo pagato nel '+(anno+1)+' '+eu(I.saldo); }
+  else if(In.acc!=null){ impIres=In.acc; come='saldo '+anno+' non ancora negli F24: uso gli acconti '+(anno+1)+' ('+eu(In.acc)+'), che col metodo storico sono il 100% dell’imposta '+anno; }
+  else if(I.acc!=null){ come='solo acconti '+anno+' ('+eu(I.acc)+'): sono calcolati sull’anno prima, non dicono ancora quanto si è guadagnato nel '+anno; }
+  var R=D.irap[anno]||{}, Rn=D.irap[anno+1]||{}, impIrap=null, comeR='';
+  if(R.saldo!=null){ impIrap=(R.acc||0)+R.saldo; comeR='acconti '+eu(R.acc||0)+' + saldo '+eu(R.saldo); }
+  else if(Rn.acc!=null){ impIrap=Rn.acc; comeR='acconti '+(anno+1)+' (metodo storico)'; }
+  var utIres=impIres!=null?impIres/(P.ires/100):null, baseIrap=impIrap!=null?impIrap/(P.irap/100):null;
+  var corpoU='';
+  if(utIres==null) corpoU='<div style="font-size:13px;color:#64748b;">'+(come?E(come)+'.':'Nessun pagamento IRES (2001, 2002, 2003) che riguardi il '+anno+'.')+(anno>=new Date().getFullYear()?' Il dato del '+anno+' si legge con gli F24 di giugno '+(anno+1)+'.':'')+'</div>';
+  else {
+    corpoU=tab(
+      riga('IRES del '+anno, eu(impIres), E(come))
+      +riga('Utile tassato (prima delle imposte)', eu(utIres), 'IRES diviso '+String(P.ires).replace('.',',')+'%', true)
+      +(impIrap!=null?riga('IRAP del '+anno, eu(impIrap), E(comeR)+' · base IRAP '+eu(baseIrap)+' (diviso '+String(P.irap).replace('.',',')+'%)'):'')
+      +riga('Utile dopo le imposte', eu(utIres-impIres-(impIrap||0)), 'utile tassato meno IRES'+(impIrap!=null?' e IRAP':''), true));
+    corpoU+=confronto(utIres, ce&&ce.haRim?ce.ante*k12:null, 'utile prima delle imposte', 'Le differenze normali: costi non deducibili (auto, telefoni, multe, parte degli interessi), deduzioni e super-ammortamenti, perdite degli anni prima, crediti d’imposta usati per pagare l’IRES. Se la differenza è grande, chiedi al commercialista il prospetto delle variazioni fiscali.');
+  }
+  h+=box('💰 Quanto avremmo guadagnato, secondo le tasse', corpoU);
+
+  /* ---- DIPENDENTI ---- */
+  var p=D.pers[anno]||{}, nM=Object.keys(p.mesi||{}).length;
+  var corpoP='';
+  if(!p.inps && !p.rit) corpoP='<div style="font-size:13px;color:#64748b;">Nessun contributo INPS dipendenti (DM10) o ritenuta IRPEF (1001) che riguardi il '+anno+'.</div>';
+  else {
+    var tot=(P.inpsAz+P.inpsDip)/100, lordo=p.inps?p.inps/tot:null;
+    var contrAz=lordo!=null?lordo*P.inpsAz/100:0, contrDip=lordo!=null?lordo*P.inpsDip/100:0, tfr=lordo!=null?lordo*P.tfr/100:0;
+    var rit=(p.rit||0)-(p.rimb||0), add=p.add||0, inail=p.inail||0;
+    var costo=lordo!=null?(lordo+contrAz+tfr+inail):null, netto=lordo!=null?(lordo-contrDip-rit-add):null;
+    var k=nM&&nM<12?12/nM:1;
+    corpoP=tab(
+      riga('Contributi INPS (DM10)', p.inps?eu(p.inps):'—', 'quota azienda '+pc(P.inpsAz)+' + quota dipendente '+pc(P.inpsDip))
+      +riga('Ritenute IRPEF sugli stipendi', eu(rit), '1001, 1002, 1012'+(p.rimb?(' meno rimborsi 730 '+eu(p.rimb)):''))
+      +(add?riga('Addizionali regionali e comunali', eu(add), '3802, 3847, 3848 (trattenute in busta)'):'')
+      +(inail?riga('INAIL', eu(inail), 'premio pagato nel '+anno):'')
+      +(lordo!=null?(
+        riga('Stipendi lordi', eu(lordo), 'contributi INPS diviso '+pc(P.inpsAz+P.inpsDip), true)
+        +riga('Netto in busta ai dipendenti', eu(netto), 'lordo meno contributi a carico del dipendente, IRPEF e addizionali')
+        +riga('Contributi a carico azienda', eu(contrAz), '')
+        +riga('TFR maturato', eu(tfr), pc(P.tfr)+' del lordo')
+        +riga('Costo totale del personale', eu(costo), 'lordo + contributi azienda + TFR + INAIL'+(nM&&nM<12?(' · '+nM+' mesi di stipendi: sull’anno intero circa '+eu(costo*k)):''), true)
+        +(lordo?riga('Aliquota IRPEF media', pc(rit/(lordo-contrDip)*100), 'ritenute sul lordo meno contributi del dipendente; di solito tra 15% e 27%'):'')
+      ):''));
+    if(lordo && (rit/(lordo-contrDip)<0.08 || rit/(lordo-contrDip)>0.35)) corpoP+='<div style="margin-top:8px;font-size:12px;color:#b45309;">⚠️ L’aliquota IRPEF media è strana: forse nel DM10 ci sono anche contributi di altri (per esempio arretrati o rateizzazioni) o mancano alcuni F24.</div>';
+    if(nM && nM<12) corpoP+='<div style="margin-top:8px;font-size:12px;color:#64748b;">Stipendi trovati per '+nM+' mesi del '+anno+' (lo stipendio di un mese si paga col F24 del 16 del mese dopo).</div>';
+    if(costo!=null) corpoP+=confronto(costo*k, ce?ce.pers*k12:null, 'costo del personale', 'Il personale del conto economico può contenere anche rimborsi spese, buoni pasto, formazione, lavoro interinale o compensi agli amministratori, che negli F24 non si vedono così. Se la differenza è grande, confronta col libro unico del consulente del lavoro.');
+  }
+  h+=box('👥 Quanto costano i dipendenti', corpoP);
+
+  /* ---- ALTRI ---- */
+  var altri='';
+  if(p.rit1040) altri+=riga('Professionisti (ritenute 1040)', eu(p.rit1040/0.20), 'compensi lordi: ritenute '+eu(p.rit1040)+' diviso 20%');
+  if(p.rit1038) altri+=riga('Agenti e procacciatori (ritenute 1038)', eu(p.rit1038/0.115), 'provvigioni: ritenute '+eu(p.rit1038)+' diviso 11,5% (23% sul 50%)');
+  if(p.gs) altri+=riga('Gestione separata INPS (CXX)', eu(p.gs), 'contributi su amministratori o collaboratori');
+  if(p.tit) altri+=riga('INPS dei titolari (CF, CP, AF, AP)', eu(p.tit), 'contributi personali dei soci');
+  if(altri) h+=box('🧾 Collaboratori e titolari', tab(altri));
+
+  h+='<div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px 16px;font-size:12.5px;color:#475569;"><b>Percentuali usate</b> (cambiale se il commercialista o il consulente del lavoro ti danno quelle vere)'
+    +'<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;">'
+    +[['ires','IRES'],['irap','IRAP'],['inpsAz','INPS azienda'],['inpsDip','INPS dipendente'],['tfr','TFR']].map(function(x){ return '<label style="display:flex;align-items:center;gap:5px;">'+x[1]+' <input value="'+String(P[x[0]]).replace('.',',')+'" onchange="f24CtrlParSalva(\''+x[0]+'\',this.value)" style="width:58px;padding:5px 6px;border:1px solid #cbd5e1;border-radius:6px;font-family:inherit;text-align:right;"> %</label>'; }).join('')
+    +'</div><div style="margin-top:8px;font-size:11.5px;color:#64748b;">L’anno di ogni pagamento si prende dalla colonna «Rif.» dell’F24; se è vuota, gli acconti valgono per l’anno in cui si pagano, il saldo per l’anno prima, stipendi e contributi per il mese prima.</div></div>';
   return h;
 }
 function f24HtmlMesi(anno, l, lp){
@@ -21102,6 +21255,7 @@ function sinPanelSoldi(s, st){
       +'<span style="display:flex;align-items:center;gap:6px;">'
       +'<span style="font-size:17px;font-weight:800;color:#15803d;">€ '+sinFmtEuro(s.importoConcordato)+'</span>'
       +'<button onclick="sinModificaConcordato(\''+s.id+'\')" title="Correggi l\'importo: l\'assicurazione ha liquidato meno per franchigia o scoperto" style="flex:0 0 auto;padding:3px 8px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#475569;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;">✏️</button>'
+      +'<button onclick="sinAnnullaConcordato(\''+s.id+'\')" title="Annulla l\'importo concordato" style="flex:0 0 auto;padding:3px 8px;border-radius:6px;border:1px solid #fecaca;background:#fff;color:#dc2626;font-family:inherit;font-size:12px;font-weight:800;cursor:pointer;">✕</button>'
       +'</span></div>';
     /* Se l'importo e' stato corretto si tiene sotto gli occhi da dove si
        partiva e quanto ha trattenuto l'assicurazione. */
@@ -21144,7 +21298,7 @@ function sinModificaConcordato(id){
     +'\n\nScrivi il nuovo importo, cio\u00e8 quello effettivamente liquidato dall\'assicurazione.';
   if(s.fatturaCarr && s.fatturaCarr.numero){
     msg+='\n\n\u26a0\ufe0f La fattura n. '+s.fatturaCarr.numero+'/'+s.fatturaCarr.anno
-      +' \u00e8 gi\u00e0 stata emessa su questo importo: dopo la modifica va annullata e rigenerata.';
+      +' resta com’è: dopo la modifica ti propongo la nota di credito per la differenza.';
   }
   var v=prompt(msg, String(attuale));
   if(v===null) return;
@@ -21162,7 +21316,50 @@ function sinModificaConcordato(id){
   s.concordatoModificatoAt=Date.now();
   sinSave(list); if(typeof sinPush==='function') sinPush(s);
   if(typeof sinRender==='function') sinRender();
-  if(typeof tcToastNew==='function') tcToastNew('\u270f\ufe0f Concordato aggiornato a \u20ac '+sinFmtEuro(n),true);
+  if(typeof tcToastNew==='function') tcToastNew('✏️ Concordato aggiornato a € '+sinFmtEuro(n),true);
+  sinProponiNc(id);
+}
+/* 14/12/2026 (Davide): la pratica com'era quando e' stata fatta la fattura.
+   Le fatture nuove hanno la "fotografia" (snap); per quelle di prima si
+   prende il concordato in vigore il giorno della fattura dallo storico. */
+function fcSinFatturato(s){
+  var f=s&&s.fatturaCarr; if(!s || !f || !f.numero) return s;
+  var c=JSON.parse(JSON.stringify(s));
+  if(f.snap){ c.importoConcordato=f.snap.importoConcordato; if(f.snap.preventivo) c.preventivo=f.snap.preventivo; return c; }
+  var t0=+f.ts||Date.parse((f.data||'')+'T23:59:59')||0;
+  var st=(s.storicoConcordato||[]).slice().sort(function(a,b){ return (a.ts||0)-(b.ts||0); });
+  for(var i=0;i<st.length;i++){ if((st[i].ts||0)>t0){ c.importoConcordato=st[i].importo; break; } }
+  return c;
+}
+/* Annulla l'importo concordato (es. inserito per errore o pratica da
+   rifare). Resta nello storico. Se la fattura c'e' gia', non si tocca:
+   ti propongo la nota di credito. */
+function sinAnnullaConcordato(id){
+  var list=sinLoad(); var idx=list.findIndex(function(x){ return x.id===id; }); if(idx<0) return;
+  var s=list[idx], prec=sinLeggiImporto(s.importoConcordato);
+  if(prec==null) return;
+  var fat=s.fatturaCarr && s.fatturaCarr.numero;
+  if(!confirm('Annullo l’importo concordato di € '+sinFmtEuro(prec)+'?'
+    +(fat?('\n\nLa fattura n. '+s.fatturaCarr.numero+'/'+s.fatturaCarr.anno+' resta com’è: dopo ti propongo la nota di credito.'):'\n\nPoi potrai scrivere quello giusto.'))) return;
+  s.storicoConcordato=s.storicoConcordato||[];
+  s.storicoConcordato.push({ importo:prec, ts:Date.now(), annullato:true });
+  s.importoConcordato='';
+  s.concordatoMotivo='';
+  s.concordatoModificatoAt=Date.now();
+  s.updatedAt=Date.now();
+  sinSave(list); if(typeof sinPush==='function') sinPush(s);
+  if(typeof sinRender==='function') sinRender();
+  if(typeof tcToastNew==='function') tcToastNew('Concordato di € '+sinFmtEuro(prec)+' annullato', true);
+  sinProponiNc(id);
+}
+/* dopo una modifica del concordato con la fattura gia' emessa */
+function sinProponiNc(id){
+  var s=sinById(id); if(!s || !s.fatturaCarr || !s.fatturaCarr.numero) return;
+  setTimeout(function(){
+    if(!confirm('La fattura n. '+s.fatturaCarr.numero+'/'+s.fatturaCarr.anno+' è già emessa.\n\nApro la nota di credito? È già compilata con l’importo giusto, la controlli prima di emetterla.')) return;
+    try{ fcApri(id); }catch(e){ return; }
+    setTimeout(function(){ window._fcNcAperto=true; try{ fcRender(); }catch(e){} }, 300);
+  }, 300);
 }
 function sinSalvaConcordatoMancante(id){
   var el=document.getElementById('sinimpm-'+id);
@@ -33601,6 +33798,86 @@ function gxKm(cv){
   for(var i=0;i<c.length;i++){ var n=parseFloat(String(c[i]==null?'':c[i]).replace(/\./g,'').replace(',','.')); if(!isNaN(n) && n>=0 && String(c[i]).trim()!=='') return n; }
   return null;
 }
+
+/* ===== GARANZIA DELLA CASA (11/12/2026, Davide) =====
+   Un'auto recente ha ancora la garanzia del costruttore: offrirle
+   l'estensione non ha senso. Ogni marca ha la sua durata (2, 3, 5,
+   7 anni...): la tabella si cambia da CRM > Automazioni e vale per tutti
+   (config gx_casa). Marca non in tabella = durata "tutte le altre".
+   Inizio della garanzia della casa = data di immatricolazione; se c'e'
+   solo l'anno, il 1° luglio di quell'anno (data stimata).
+   Regola: se quando finisce la nostra garanzia di 12 mesi la casa copre
+   ancora, l'offerta di estensione non parte (dopo la delibera, vendita
+   senza finanziamento, prima della scadenza). Il promemoria del
+   tagliando non cambia. */
+var GX_CASA_KEY='ea_gx_casa';
+var GX_CASA_DEF={ altre:2, marche:{ KIA:7, HYUNDAI:5, TOYOTA:3 } };
+function gxCasaTab(){
+  try{ var x=JSON.parse(localStorage.getItem(GX_CASA_KEY)||'null'); if(x && x.marche) return { altre:(+x.altre>=0?+x.altre:2), marche:x.marche }; }catch(e){}
+  return JSON.parse(JSON.stringify(GX_CASA_DEF));
+}
+function gxCasaSalvaTab(t){
+  try{ localStorage.setItem(GX_CASA_KEY, JSON.stringify(t)); }catch(e){}
+  try{ cfgSupaSave('gx_casa', Object.assign({}, t, { da:((typeof _currentUserEmail!=='undefined'&&_currentUserEmail)||''), ts:Date.now() })); }catch(e){}
+  try{ if(typeof gxCodaSync==='function') setTimeout(function(){ gxCodaSync(); }, 800); }catch(e){}
+  try{ if(_crmTab==='automazioni') crmTab('automazioni'); }catch(e){}
+}
+try{ setTimeout(function(){ cfgSupaLoad('gx_casa', function(b){ try{ if(b && b.marche) localStorage.setItem(GX_CASA_KEY, JSON.stringify({ altre:b.altre, marche:b.marche })); }catch(e){} }, function(){ return gxCasaTab(); }); }, 3500); }catch(e){}
+function gxMarcaNorm(m){ return String(m||'').trim().toUpperCase().replace(/\s+/g,' ').replace(/^MERCEDES[- ]BENZ$/,'MERCEDES'); }
+function gxMarca(cv){
+  var a=(cv&&cv.autoSnapshot)||{}, m=a.marca;
+  try{ if(!m && cv && cv.autoId && typeof mzById==='function'){ var z=mzById(cv.autoId); if(z) m=z.marca; } }catch(e){}
+  if(!m) m=String((cv&&cv.autoDesc)||'').split(/\s+/)[0];
+  return gxMarcaNorm(m);
+}
+/* data di immatricolazione in ms (stimata=true se c'e' solo l'anno) */
+function gxImmat(cv){
+  var a=(cv&&cv.autoSnapshot)||{}, c=[a.dataImm, a.immatricolazione], anni=[a.anno];
+  try{ if(cv && cv.autoId && typeof mzById==='function'){ var z=mzById(cv.autoId); if(z){ c.push(z.dataImm, z.immatricolazione); anni.push(z.anno); } } }catch(e){}
+  for(var i=0;i<c.length;i++){ var s=String(c[i]||'').trim(); if(!s) continue; var m;
+    if((m=s.match(/^(\d{4})-(\d{2})-(\d{2})/))) return { ts:Date.parse(m[1]+'-'+m[2]+'-'+m[3]+'T12:00:00'), stimata:false };
+    if((m=s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})$/))) return { ts:Date.parse(m[3]+'-'+('0'+m[2]).slice(-2)+'-'+('0'+m[1]).slice(-2)+'T12:00:00'), stimata:false };
+    if((m=s.match(/^(\d{1,2})[\/.\-](\d{4})$/))) return { ts:Date.parse(m[2]+'-'+('0'+m[1]).slice(-2)+'-15T12:00:00'), stimata:true };
+    if((m=s.match(/^(\d{4})$/))) return { ts:Date.parse(m[1]+'-07-01T12:00:00'), stimata:true };
+  }
+  for(var j=0;j<anni.length;j++){ var y=parseInt(anni[j],10); if(y>1990 && y<2100) return { ts:Date.parse(y+'-07-01T12:00:00'), stimata:true }; }
+  return null;
+}
+function gxCasaFine(cv){
+  var im=gxImmat(cv); if(!im) return null;
+  var t=gxCasaTab(), mar=gxMarca(cv), anni=(t.marche[mar]!=null)?+t.marche[mar]:+t.altre;
+  if(!(anni>0)) return null;
+  var d=new Date(im.ts); d.setFullYear(d.getFullYear()+anni);
+  return { ts:d.getTime(), marca:mar, anni:anni, stimata:im.stimata, inTab:t.marche[mar]!=null };
+}
+/* fine della nostra garanzia di 12 mesi */
+function gxFine12(cv){ var b=gxConsTs(cv)||+(cv&&cv.contrattoTs)||+(cv&&cv.createdAt)||Date.now(); return b+365*86400000; }
+/* la casa copre ancora quando finisce la nostra garanzia? -> info, se no null */
+function gxCasaCopre(cv){ var c=gxCasaFine(cv); return (c && c.ts>gxFine12(cv))?c:null; }
+function gxCasaMotivo(c){ return 'ha ancora la garanzia della casa: '+(c.marca||'marca?')+' '+c.anni+' anni'+(c.inTab?'':' (durata di «tutte le altre»)')+', fino al '+(c.stimata?'circa ':'')+gxDd(c.ts); }
+/* tabella modificabile, in CRM > Automazioni */
+function gxCasaHtml(){
+  var t=gxCasaTab(), E=cvEsc, ks=Object.keys(t.marche).sort();
+  var inp='padding:6px 8px;border:1px solid #cbd5e1;border-radius:7px;font-family:inherit;font-size:13px;';
+  return '<details style="background:#fff;border:1px solid #e8ecf1;border-radius:16px;padding:14px 18px;margin-bottom:14px;"><summary style="cursor:pointer;font-weight:800;font-size:15px;">🏭 Garanzia della casa per marca <span style="font-weight:400;font-size:12.5px;color:#64748b;">· alle auto ancora coperte non mando l’offerta di estensione</span></summary>'
+    +'<div style="font-size:12.5px;color:#475569;margin:10px 0;">Anni di garanzia del costruttore dall’immatricolazione. Se quando finiscono i nostri 12 mesi la casa copre ancora, l’offerta non parte (la trovi tra le escluse col motivo). Controlla le durate: cambiano da marca a marca e a volte da modello a modello.</div>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:8px;">'
+    +ks.map(function(k){ return '<span style="display:inline-flex;align-items:center;gap:5px;border:1px solid #e2e8f0;border-radius:9px;padding:5px 8px;"><b style="font-size:13px;">'+E(k)+'</b><input value="'+E(t.marche[k])+'" inputmode="numeric" onchange="gxCasaCambia(\''+E(k)+'\',this.value)" style="'+inp+'width:46px;text-align:right;"> anni <button onclick="gxCasaCambia(\''+E(k)+'\',null)" title="Togli" style="border:none;background:none;color:#dc2626;cursor:pointer;font-size:14px;">✕</button></span>'; }).join('')
+    +'</div>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;font-size:13px;">'
+    +'<input id="gx-casa-marca" placeholder="Marca (es. MG)" style="'+inp+'width:140px;text-transform:uppercase;"><input id="gx-casa-anni" placeholder="anni" inputmode="numeric" style="'+inp+'width:60px;">'
+    +'<button onclick="gxCasaCambia(document.getElementById(\'gx-casa-marca\').value, document.getElementById(\'gx-casa-anni\').value)" style="padding:7px 12px;border-radius:8px;border:none;background:#1a4fa0;color:#fff;font-family:inherit;font-weight:800;font-size:12.5px;cursor:pointer;">＋ Aggiungi marca</button>'
+    +'<span style="margin-left:auto;">Tutte le altre marche: <input value="'+E(t.altre)+'" inputmode="numeric" onchange="gxCasaCambia(\'*\',this.value)" style="'+inp+'width:46px;text-align:right;"> anni</span>'
+    +'</div></details>';
+}
+function gxCasaCambia(marca, anni){
+  var t=gxCasaTab();
+  if(marca==='*'){ var a=parseFloat(String(anni).replace(',','.')); if(isNaN(a)||a<0){ alert('Scrivi gli anni (es. 2).'); return; } t.altre=a; gxCasaSalvaTab(t); return; }
+  var m=gxMarcaNorm(marca); if(!m){ alert('Scrivi la marca.'); return; }
+  if(anni===null){ delete t.marche[m]; gxCasaSalvaTab(t); return; }
+  var n=parseFloat(String(anni).replace(',','.')); if(isNaN(n)||n<0){ alert('Scrivi gli anni di garanzia della casa (es. 3).'); return; }
+  t.marche[m]=n; gxCasaSalvaTab(t);
+}
 function gxIdonea(cv, fase){
   if(!gxEContratto(cv)) return false;
   /* prima della scadenza vale anche per i contratti vecchi (Davide, 06/12) */
@@ -33866,6 +34143,8 @@ function gxAnteprima(){
       else { info.titolo='Offerta prima della scadenza: te la chiederei'; info.motivo=info.prov?('provincia '+info.prov+', fuori zona'):'provincia non indicata'; out.chiedi.push(info); }
     }
   });
+  /* 11/12/2026: le auto ancora coperte dalla garanzia della casa non ricevono l'offerta */
+  ['manda','chiedi','prossimi'].forEach(function(n){ out[n]=out[n].filter(function(x){ if(x.fase==='delibera'||x.fase==='scadenza'){ var c=gxCasaCopre(x.cv); if(c){ out.esclusi.push(Object.assign({}, x, { motivo:gxCasaMotivo(c) })); return false; } } return true; }); });
   /* le mail bloccate escono dagli elenchi e vanno in "Bloccate" */
   ['manda','chiedi','esclusi','prossimi'].forEach(function(n){ out[n]=out[n].filter(function(x){ if(x.fase && gxBloccato(x.cv, gxChiaveMail(x))){ out.bloccate.push(x); return false; } return true; }); });
   (cvLoad()||[]).forEach(function(cv){ var b=cv&&cv.garExt&&cv.garExt.blocchi; if(!b) return; Object.keys(b).forEach(function(k){
@@ -34042,13 +34321,13 @@ function gxControlla(){
       if(gxHaEstensione(cv)) continue;
       var g=cv.garExt||{};
       /* 1) delibera confermata, prima della consegna */
-      if(!_srv && gxIdonea(cv,'delibera') && PRIMA.indexOf(cv.statoVendita)>=0 && cv.finDelibera && cv.finDelibera.confermata && !g.delibera && !g.tentDel && !gxBloccato(cv,'delibera')){
+      if(!_srv && gxIdonea(cv,'delibera') && !gxCasaCopre(cv) && PRIMA.indexOf(cv.statoVendita)>=0 && cv.finDelibera && cv.finDelibera.confermata && !g.delibera && !g.tentDel && !gxBloccato(cv,'delibera')){
         g.tentDel=now; cv.garExt=g; cv.updatedAt=now; cvSave(list);
         (function(x){ gxInvia(x, 'delibera', function(err){ if(err){ gxSalva(x.id, function(gg){ gg.delibera={ ts:Date.now(), errore:err }; }); try{ notifPush('Offerta garanzia 24 mesi NON inviata a '+(cvNomeCliente(x.cliente||{})||'')+': '+err, '🛡️', {tipo:'auto', refId:x.id, ruoli:['admin']}); }catch(e){} } }); })(cv);
         return;   /* una al giro */
       }
       /* 3) 60 giorni prima della scadenza dei 12 mesi: si CHIEDE all'amministratore */
-      if(gxIdonea(cv,'scadenza') && gxConsegnato(cv) && gxConsTs(cv) && !g.scadenza && !gxBloccato(cv,'scadenza')){
+      if(gxIdonea(cv,'scadenza') && !gxCasaCopre(cv) && gxConsegnato(cv) && gxConsTs(cv) && !g.scadenza && !gxBloccato(cv,'scadenza')){
         var fine=gxConsTs(cv) + 365*86400000;
         if(now>=fine-60*86400000 && now<fine){
           if(gxZonaAuto(cv)){
@@ -34089,7 +34368,7 @@ try{ setInterval(gxControlla, 90000); setTimeout(gxControlla, 20000); }catch(e){
 var GX_VEND_GG=5, GX_VEND_RIMANDA_GG=3;
 function gxVendIdonea(cv){
   if(!gxEContratto(cv) || cv.annullato || cv.deleted || (typeof eaCvTest==='function' && eaCvTest(cv))) return false;
-  if(!gxIdonea(cv,'delibera') || gxHaEstensione(cv) || gxBloccato(cv,'delibera')) return false;
+  if(!gxIdonea(cv,'delibera') || gxHaEstensione(cv) || gxBloccato(cv,'delibera') || gxCasaCopre(cv)) return false;
   if((typeof cvHaFinanziamento==='function' && cvHaFinanziamento(cv)) || cv.finDelibera) return false;
   var g=cv.garExt||{}; if(g.delibera || g.tentDel) return false;
   return true;
@@ -34933,12 +35212,22 @@ function gxMailFinestra(o){
     +'<div style="display:flex;gap:10px;align-items:flex-start;padding:12px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0;"><div style="flex:1;min-width:0;font-size:13px;line-height:1.5;">'
     +'<div style="font-weight:800;font-size:14px;color:#1a4fa0;">📧 '+E(o.titolo||'Mail')+'</div>'
     +(chi?('<b>Cliente:</b> '+E(chi)+'<br>'):'')
-    +'<b>A:</b> '+E(o.a||'')+'<br><b>Oggetto:</b> '+E(o.oggetto||'')+(o.quando?('<br><b>Inviata il:</b> '+E(o.quando)):'')+'</div>'
+    +'<b>A:</b> '+E(o.a||'')+'<br><b>Oggetto:</b> '+E(o.oggetto||'')+(o.quando?('<br><b>'+E(o.quandoEt||'Inviata il')+':</b> '+E(o.quando)):'')+'</div>'
     +'<button onclick="document.getElementById(\'gx-ant-mail\').remove()" style="padding:7px 12px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;font-family:inherit;font-weight:700;cursor:pointer;">Chiudi</button></div>'
     +(o.nota?('<div style="padding:8px 16px;font-size:12px;color:#92400e;background:#fffbeb;border-bottom:1px solid #fde68a;">'+E(o.nota)+'</div>'):'')
     +'<iframe id="gx-ant-if" style="width:100%;height:70vh;border:0;"></iframe></div>';
   document.body.appendChild(m);
   try{ document.getElementById('gx-ant-if').srcdoc=o.html||''; }catch(e){}
+}
+
+/* 10/12/2026 (Davide): "Vedi la mail" anche sui promemoria tagliando
+   programmati dalla scheda delle consegnate: si vede la mail come la
+   ricevera' il cliente (stesso testo, stesso oggetto, avviso in fondo). */
+function cvTagVediMail(cvId){
+  var cv=(cvLoad()||[]).filter(function(x){ return String(x.id)===String(cvId); })[0]; if(!cv) return;
+  var p=cv.promTagliando||{}, em=String((cv.cliente&&cv.cliente.email)||'').trim();
+  var m=eaMsgPrepara({ to:em||'(manca l’email del cliente)', subject:'🔧 È ora del tagliando della tua auto', html:cvTagMailHtml(cv) });
+  gxMailFinestra({ a:m.to, oggetto:m.subject, html:m.html, titolo:'Promemoria tagliando (programmato a mano)', quandoEt:'Parte il', quando:p.data?(p.data.split('-').reverse().join('/')+(p.inviatoTs?'':' (non ancora inviata)')):'', nota:'', cvId:cv.id });
 }
 
 /* ===== VIDEO DELL'AUTO SU WHATSAPP, COL PREVENTIVO =====
@@ -41943,7 +42232,7 @@ function fcApri(id){
   /* senza concordato si fattura il totale del preventivo (IVA inclusa),
      senza riallineamento */
   var conc=fcNum(s.importoConcordato);
-  if(conc<=0 && fcModo(s)!=='preventivo'){ var _tt0=fcTotaliDaPreventivo(s); if(!(_tt0.totale>0)){ alert('Il preventivo non ha un totale: controlla le voci.'); return; } if(!confirm('Non c\u2019\u00e8 un importo concordato: la fattura verr\u00e0 emessa sul totale del preventivo, '+fcEu(_tt0.totale)+' \u20ac IVA inclusa.\n\nContinuare?')) return; }
+  if(conc<=0 && fcModo(s)!=='preventivo' && !(s.fatturaCarr && s.fatturaCarr.numero)){ var _tt0=fcTotaliDaPreventivo(s); if(!(_tt0.totale>0)){ alert('Il preventivo non ha un totale: controlla le voci.'); return; } if(!confirm('Non c\u2019\u00e8 un importo concordato: la fattura verr\u00e0 emessa sul totale del preventivo, '+fcEu(_tt0.totale)+' \u20ac IVA inclusa.\n\nContinuare?')) return; }
   _fcId=id; _fcT=fcTotaliDaPreventivo(s);
   var m=document.getElementById('fc-modal');
   if(!m){ m=document.createElement('div'); m.id='fc-modal';
@@ -41957,7 +42246,8 @@ function fcChiudi(){ var m=document.getElementById('fc-modal'); if(m) m.style.di
 function fcRender(){
   var m=document.getElementById('fc-modal'); if(!m||!_fcId) return;
   var s=sinById(_fcId); if(!s) return;
-  var pv=s.preventivo||{}, t=_fcT;
+  var _s0=s; s=fcSinFatturato(s);
+  var pv=s.preventivo||{}, t=(s!==_s0)?fcTotaliDaPreventivo(s):_fcT;
   var f=(s.fatturaCarr)||{};
   var K=fcCalcola(s, t), modo=K.modo;
   var conc=K.conc, ivaPct=K.ivaPct, target=K.target, e=K.e, v=K.v, iva=K.iva, tot=K.tot;
@@ -42184,6 +42474,12 @@ function fcGenera(){
   if(!confirm('Genero la fattura n. '+num+'/'+y+' (serie carrozzeria) intestata a '+f.nome+'?\n\nDopo la generazione il numero non cambia pi\u00f9.')) return;
   var list=sinLoad(), i=list.findIndex(function(x){return x.id===_fcId;}); if(i<0) return;
   f.numero=num; f.anno=y; f.serie='carrozzeria'; f.data=new Date().toISOString().slice(0,10); f.ts=Date.now();
+  /* 14/12/2026: la fattura si "congela" com'e' oggi. Se dopo cambia il
+     concordato (l'assicurazione liquida meno, bonifico sbagliato) la
+     fattura e la sua ristampa restano uguali e la differenza si fa con
+     la nota di credito. */
+  try{ f.snap={ importoConcordato:s.importoConcordato, preventivo:JSON.parse(JSON.stringify(s.preventivo||{})) };
+       var _Kg=fcCalcola(s, fcTotaliDaPreventivo(s)); f.totale=_Kg.tot; f.iva=_Kg.iva; f.ivaPct=_Kg.ivaPct; f.imponibile=Math.round((_Kg.tot-_Kg.iva)*100)/100; }catch(e){}
   delete f.numeroScelto;
   f.da=((typeof _currentUserEmail!=='undefined'&&_currentUserEmail)||'');
   list[i].fatturaCarr=f; sinSave(list);
@@ -42250,14 +42546,23 @@ function fcNcPannello(s){
       h+='<div style="display:flex;align-items:center;gap:10px;"><span style="flex:1;font-size:12px;color:#92400e;">C’è un errore nella fattura n. '+f.numero+'/'+f.anno+'? Si corregge con una nota di credito.</span>'
         +'<button onclick="window._fcNcAperto=true;fcRender()" style="flex:0 0 auto;padding:8px 12px;border-radius:7px;border:1px solid #d97706;background:#fff;color:#b45309;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;">📝 Nota di credito</button></div>';
     } else {
-      var K=fcCalcola(s, fcTotaliDaPreventivo(s));
+      var _sF=fcSinFatturato(s), K=fcCalcola(_sF, fcTotaliDaPreventivo(_sF));
+      if(f.totale) K.tot=f.totale;
+      /* 14/12/2026: se il concordato e' cambiato dopo la fattura, propongo lo
+         storno della differenza (o quello totale se il concordato e' annullato) */
+      var _sNow=sinById(s.id)||s, _cNow=sinLeggiImporto(_sNow.importoConcordato), preParz=false, preImp='', preMot='', avv='';
+      if(_cNow==null){ avv='Il concordato è stato annullato: per annullare la fattura usa lo <b>storno totale</b>.'; preMot='Annullamento importo concordato'; }
+      else { var _Kn=fcCalcola(_sNow, fcTotaliDaPreventivo(_sNow)), _dif=Math.round((fcNum(K.tot)-fcNum(_Kn.tot))*100)/100;
+        if(_dif>0.009){ preParz=true; preImp=fcEu(_dif); preMot='Minor importo liquidato dall’assicurazione'; avv='Fattura <b>'+fcEu(K.tot)+' €</b> · concordato attuale <b>'+fcEu(_Kn.tot)+' €</b> → nota di credito della differenza: <b>'+fcEu(_dif)+' €</b> (già compilata qui sotto).'; }
+        else if(_dif<-0.009) avv='Il concordato attuale ('+fcEu(_Kn.tot)+' €) è più alto della fattura ('+fcEu(K.tot)+' €): per la differenza serve una fattura in più, non una nota di credito.'; }
       var inp='width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;font-family:inherit;font-size:13px;box-sizing:border-box;';
       h+='<div style="font-weight:800;font-size:13px;color:#92400e;margin-bottom:8px;">📝 Nota di credito sulla fattura n. '+f.numero+'/'+f.anno+' ('+fcEu(K.tot)+' €)</div>'
-        +'<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-bottom:6px;cursor:pointer;"><input type="radio" name="fcnc_tipo" value="totale" checked onchange="document.getElementById(\'fcnc_imp_box\').style.display=\'none\'"> <span><b>Storno totale</b> — la fattura viene annullata per intero e potrai emetterne una nuova corretta (con un nuovo numero).</span></label>'
-        +'<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-bottom:8px;cursor:pointer;"><input type="radio" name="fcnc_tipo" value="parziale" onchange="document.getElementById(\'fcnc_imp_box\').style.display=\'block\'"> <span><b>Storno parziale</b> — la fattura resta, la nota toglie solo una parte dell’importo.</span></label>'
-        +'<div id="fcnc_imp_box" style="display:none;margin-bottom:8px;"><label style="display:block;font-size:10px;font-weight:700;color:#64748b;margin-bottom:3px;">IMPORTO DA STORNARE (IVA inclusa) €</label><input id="fcnc_imp" type="text" inputmode="decimal" placeholder="es. 250,00" style="'+inp+'"></div>'
+        +(avv?('<div style="font-size:12.5px;color:#92400e;background:#fff;border:1px solid #fde68a;border-radius:6px;padding:7px 9px;margin-bottom:8px;">'+avv+'</div>'):'')
+        +'<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-bottom:6px;cursor:pointer;"><input type="radio" name="fcnc_tipo" value="totale"'+(preParz?'':' checked')+' onchange="document.getElementById(\'fcnc_imp_box\').style.display=\'none\'"> <span><b>Storno totale</b> — la fattura viene annullata per intero e potrai emetterne una nuova corretta (con un nuovo numero).</span></label>'
+        +'<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-bottom:8px;cursor:pointer;"><input type="radio" name="fcnc_tipo" value="parziale"'+(preParz?' checked':'')+' onchange="document.getElementById(\'fcnc_imp_box\').style.display=\'block\'"> <span><b>Storno parziale</b> — la fattura resta, la nota toglie solo una parte dell’importo.</span></label>'
+        +'<div id="fcnc_imp_box" style="display:'+(preParz?'block':'none')+';margin-bottom:8px;"><label style="display:block;font-size:10px;font-weight:700;color:#64748b;margin-bottom:3px;">IMPORTO DA STORNARE (IVA inclusa) €</label><input id="fcnc_imp" type="text" inputmode="decimal" placeholder="es. 250,00" value="'+preImp+'" style="'+inp+'"></div>'
         +'<label style="display:block;font-size:10px;font-weight:700;color:#64748b;margin-bottom:3px;">MOTIVO (va scritto sulla nota)</label>'
-        +'<input id="fcnc_motivo" type="text" placeholder="es. errato intestatario / errato importo manodopera" style="'+inp+'margin-bottom:8px;">'
+        +'<input id="fcnc_motivo" type="text" placeholder="es. errato intestatario / errato importo manodopera" value="'+fcEsc(preMot)+'" style="'+inp+'margin-bottom:8px;">'
         +'<div style="display:flex;gap:8px;align-items:flex-end;"><div style="flex:0 0 120px;"><label style="display:block;font-size:10px;font-weight:700;color:#64748b;margin-bottom:3px;">NUMERO NC</label><input id="fcnc_num" type="number" value="'+fcNcProssimo()+'" style="'+inp+'"></div>'
         +'<button onclick="fcNcEmetti(\''+s.id+'\')" style="flex:1;padding:10px;border-radius:7px;border:none;background:#b45309;color:#fff;font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;">Emetti nota di credito</button>'
         +'<button onclick="window._fcNcAperto=false;fcRender()" style="flex:0 0 auto;padding:10px 12px;border-radius:7px;border:1px solid #cbd5e1;background:#fff;color:#475569;font-family:inherit;font-weight:700;font-size:13px;cursor:pointer;">Chiudi</button></div>';
@@ -42283,8 +42588,8 @@ function fcNcEmetti(id){
   if(!(num>0)){ alert('Numero della nota di credito non valido.'); return; }
   var y=fcAnno();
   if(fcNcUsato(num)){ alert('La nota di credito n. '+num+'/'+y+' esiste già: scegli un altro numero.'); return; }
-  var K=fcCalcola(s, fcTotaliDaPreventivo(s));
-  var totFatt=Math.round(fcNum(K.tot)*100)/100, ivaPct=fcNum(K.ivaPct)||22;
+  var K=(function(z){ return fcCalcola(z, fcTotaliDaPreventivo(z)); })(fcSinFatturato(s));
+  var totFatt=Math.round(fcNum(f.totale||K.tot)*100)/100, ivaPct=fcNum(K.ivaPct)||22;
   var totNc=totFatt;
   if(tipo==='parziale'){
     totNc=Math.round(fcNum(String((document.getElementById('fcnc_imp')||{}).value||'').replace(/\./g,'').replace(',','.'))*100)/100;
@@ -42361,6 +42666,7 @@ function fcNcStampa(id, idx){
 }
 function fcStampa(id){
   var s=sinById(id); if(!s || !s.fatturaCarr) return;
+  s=fcSinFatturato(s);
   var f=s.fatturaCarr, pv=s.preventivo||{}, p=pv.params||{}, t=fcTotaliDaPreventivo(s);
   var K=fcCalcola(s, t);
   var conc=K.conc, ivaPct=K.ivaPct, target=K.target, e=K.e, r=K.v;
@@ -52725,6 +53031,7 @@ function crmRenderAutomazioni(){
           +'<button onclick="gxDecidi(\''+cv.id+'\',false)" style="padding:6px 12px;border-radius:7px;border:1px solid #cbd5e1;background:#fff;color:#475569;font-family:inherit;font-weight:700;font-size:12px;cursor:pointer;">Non mandare</button></div>'; }).join('')
       +'</div>';
   }
+  try{ h+=gxCasaHtml(); }catch(e){}
   var prog=[];
   try{ (cvLoad()||[]).forEach(function(cv){ var p=cv&&cv.promTagliando; if(p && p.data && !p.inviatoTs && !cv.deleted) prog.push(cv); }); }catch(e){}
   prog.sort(function(a,b){ return String(a.promTagliando.data).localeCompare(String(b.promTagliando.data)); });
@@ -52733,7 +53040,8 @@ function crmRenderAutomazioni(){
         return '<div style="display:flex;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid #f1f5f9;font-size:13px;">'
           +'<b style="flex:0 0 86px;color:#1a4fa0;">'+cv.promTagliando.data.split('-').reverse().join('/')+'</b>'
           +'<span style="flex:1;min-width:0;">'+E(cvNomeCliente(cl)||'')+' \u00b7 '+E(((cv.autoSnapshot&&cv.autoSnapshot.modello)||cv.autoDesc||''))+'</span>'
-          +'<span style="font-size:12px;color:'+(em?'#64748b':'#dc2626')+';">'+(em?E(em):'manca email')+'</span></div>'; }).join('')
+          +'<span style="font-size:12px;color:'+(em?'#64748b':'#dc2626')+';">'+(em?E(em):'manca email')+'</span>'
+          +'<button onclick="cvTagVediMail(\''+E(cv.id)+'\')" style="flex:0 0 auto;padding:5px 10px;border-radius:7px;border:1px solid #cbd5e1;background:#fff;color:#1a4fa0;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;white-space:nowrap;">📧 Vedi la mail</button></div>'; }).join('')
       :'<div style="font-size:13px;color:#94a3b8;">Nessuno. Si programmano dalla scheda di un\u2019auto consegnata.</div>')+'</div>';
   var log=[];
   try{
