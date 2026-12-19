@@ -24404,6 +24404,90 @@ function prnLink(codice){
   }catch(e){}
 })();
 
+
+/* ===== SOLO FOTO E VIDEO DAL QR DELLA SCHEDA (14/12/2026, Davide) =====
+   Il QR della scheda da esporre apriva la pagina dell'auto sul sito, con
+   richieste, appuntamenti e tutto il resto. Ora apre
+   https://auto.europaautosrl.it/?foto=<slug>: una pagina pulita con solo
+   il video e le foto dell'auto, prese dalla stessa pagina auto/<slug>.html
+   (stesso sito, quindi foto e video restano uno solo, aggiornati li').
+   Si apre prima e sopra il login, come ?prenota=. */
+function fotoAutoLink(a){ return 'https://auto.europaautosrl.it/?foto='+encodeURIComponent(waVideoSlug(a)); }
+function fotoAutoEstrai(html, base){
+  var abs=function(u){ try{ return new URL(String(u).trim(), base).href; }catch(e){ return ''; } };
+  var doc=new DOMParser().parseFromString(html, 'text/html');
+  var foto=[], video=[], visti={};
+  var addF=function(u){ u=abs(u); if(!u || visti[u]) return; if(/\.svg(\?|$)|logo|icon|favicon|whatsapp|sprite|placeholder|qr-code|qrserver|flag|badge/i.test(u) || /^data:/.test(u)) return; visti[u]=1; foto.push(u); };
+  var addV=function(u, tipo){ u=abs(u); if(!u || visti[u]) return; visti[u]=1; video.push({ url:u, tipo:tipo }); };
+  doc.querySelectorAll('video').forEach(function(v){ if(v.getAttribute('src')) addV(v.getAttribute('src'),'file'); v.querySelectorAll('source[src]').forEach(function(s){ addV(s.getAttribute('src'),'file'); }); if(v.getAttribute('poster')) addF(v.getAttribute('poster')); });
+  doc.querySelectorAll('iframe[src]').forEach(function(f){ var s=f.getAttribute('src'); if(/youtube|youtu\.be|vimeo|drive\.google|player/i.test(s)) addV(s,'iframe'); });
+  doc.querySelectorAll('a[href]').forEach(function(x){ var h=x.getAttribute('href'); if(/\.(mp4|webm|mov)(\?|$)/i.test(h)) addV(h,'file'); else if(/\.(jpe?g|png|webp)(\?|$)/i.test(h)) addF(h); });
+  doc.querySelectorAll('meta[property="og:image"]').forEach(function(m){ addF(m.getAttribute('content')); });
+  doc.querySelectorAll('img').forEach(function(im){
+    var cand=im.getAttribute('data-src')||im.getAttribute('data-full')||im.getAttribute('data-large')||'';
+    var ss=im.getAttribute('srcset')||im.getAttribute('data-srcset')||'';
+    if(!cand && ss){ var best='', w=0; ss.split(',').forEach(function(p){ var q=p.trim().split(/\s+/), n=parseInt(q[1]||'0',10)||1; if(n>=w){ w=n; best=q[0]; } }); cand=best; }
+    addF(cand||im.getAttribute('src'));
+  });
+  doc.querySelectorAll('[style*="background"]').forEach(function(el){ var m=String(el.getAttribute('style')||'').match(/url\((['"]?)([^'")]+)\1\)/); if(m) addF(m[2]); });
+  /* foto e video scritti negli script (gallerie caricate da JavaScript) */
+  (String(html).match(/["'(]((?:https?:\/\/|\.{0,2}\/)[^"'()\s]+?\.(?:jpe?g|png|webp)(?:\?[^"'()\s]*)?)["')]/gi)||[]).forEach(function(m){ addF(m.slice(1,-1)); });
+  (String(html).match(/["'(]((?:https?:\/\/|\.{0,2}\/)[^"'()\s]+?\.(?:mp4|webm|mov)(?:\?[^"'()\s]*)?)["')]/gi)||[]).forEach(function(m){ addV(m.slice(1,-1),'file'); });
+  var tit=((doc.querySelector('h1')||{}).textContent||doc.title||'').replace(/\s+/g,' ').trim();
+  tit=tit.replace(/\s*[|–\-]\s*Europa Auto.*$/i,'');
+  return { titolo:tit, foto:foto, video:video };
+}
+function fotoAutoOpen(slug){
+  slug=String(slug||'').replace(/[^A-Za-z0-9_\-]/g,'');
+  var ov=document.createElement('div'); ov.id='foto-auto';
+  ov.style.cssText='position:fixed;inset:0;z-index:2147483000;background:#0b1220;color:#fff;overflow:auto;font-family:Inter,Arial,sans-serif;-webkit-overflow-scrolling:touch;';
+  ov.innerHTML='<div style="padding:40px 16px;text-align:center;color:#94a3b8;">Carico foto e video…</div>';
+  document.body.appendChild(ov);
+  try{ document.title='Foto e video – Europa Auto'; }catch(e){}
+  var pagina=location.origin+'/auto/'+slug+'.html';
+  var errore=function(){ ov.innerHTML='<div style="padding:40px 20px;text-align:center;max-width:480px;margin:auto;"><div style="font-size:18px;font-weight:800;margin-bottom:10px;">Foto non disponibili</div><div style="color:#94a3b8;font-size:14px;line-height:1.5;">Quest’auto potrebbe essere già stata venduta. Chiedi pure in salone.</div></div>'; };
+  fetch(pagina, { cache:'no-cache' }).then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.text(); }).then(function(html){
+    var d=fotoAutoEstrai(html, pagina);
+    if(!d.foto.length && !d.video.length){ errore(); return; }
+    var E=function(v){ return String(v==null?'':v).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
+    var h='<div style="max-width:1100px;margin:0 auto;padding:16px 12px 40px;">'
+      +'<div style="font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#93c5fd;font-weight:800;">Europa Auto</div>'
+      +(d.titolo?('<h1 style="margin:4px 0 14px;font-size:22px;line-height:1.25;">'+E(d.titolo)+'</h1>'):'<div style="height:12px"></div>');
+    d.video.forEach(function(v){
+      h+='<div style="margin-bottom:12px;border-radius:12px;overflow:hidden;background:#000;">'
+        +(v.tipo==='iframe'?('<div style="position:relative;padding-top:56.25%;"><iframe src="'+E(v.url)+'" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen style="position:absolute;inset:0;width:100%;height:100%;border:0;"></iframe></div>')
+          :('<video src="'+E(v.url)+'" controls playsinline preload="metadata" style="display:block;width:100%;max-height:80vh;background:#000;"></video>'))+'</div>';
+    });
+    h+='<div id="foto-griglia" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px;">'
+      +d.foto.map(function(u,i){ return '<img src="'+E(u)+'" loading="'+(i<4?'eager':'lazy')+'" onclick="fotoAutoGrande('+i+')" onload="if(this.naturalWidth&&this.naturalWidth<300)this.style.display=\'none\'" onerror="this.style.display=\'none\'" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:10px;cursor:zoom-in;background:#1e293b;">'; }).join('')
+      +'</div></div>';
+    ov.innerHTML=h;
+    window._fotoAuto=d.foto;
+  }).catch(errore);
+}
+function fotoAutoGrande(i){
+  var l=window._fotoAuto||[]; if(!l.length) return;
+  var z=document.getElementById('foto-zoom'); if(z) z.remove();
+  z=document.createElement('div'); z.id='foto-zoom';
+  z.style.cssText='position:fixed;inset:0;z-index:2147483001;background:rgba(0,0,0,.95);display:flex;align-items:center;justify-content:center;touch-action:pan-y;';
+  var cur=i, x0=null;
+  var disegna=function(){ z.innerHTML='<img src="'+String(l[cur]).replace(/"/g,'&quot;')+'" style="max-width:100%;max-height:100%;object-fit:contain;">'
+    +'<button onclick="document.getElementById(\'foto-zoom\').remove()" style="position:absolute;top:12px;right:12px;width:42px;height:42px;border-radius:50%;border:none;background:rgba(255,255,255,.15);color:#fff;font-size:20px;cursor:pointer;">✕</button>'
+    +'<div style="position:absolute;bottom:14px;left:0;right:0;text-align:center;color:#cbd5e1;font-size:13px;">'+(cur+1)+' / '+l.length+'</div>'; };
+  var vai=function(d){ cur=(cur+d+l.length)%l.length; disegna(); };
+  z.addEventListener('click', function(e){ if(e.target.tagName==='BUTTON') return; var w=window.innerWidth; if(e.clientX>w*0.6) vai(1); else if(e.clientX<w*0.4) vai(-1); else z.remove(); });
+  z.addEventListener('touchstart', function(e){ x0=e.touches[0].clientX; }, { passive:true });
+  z.addEventListener('touchend', function(e){ if(x0==null) return; var dx=e.changedTouches[0].clientX-x0; if(Math.abs(dx)>40) vai(dx<0?1:-1); x0=null; }, { passive:true });
+  document.body.appendChild(z); disegna();
+}
+(function(){
+  try{
+    var m=(location.search||'').match(/[?&]foto=([^&]*)/); if(!m) return;
+    var slug=decodeURIComponent(m[1]||'');
+    var avvia=function(){ try{ fotoAutoOpen(slug); }catch(e){} };
+    if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', avvia); else setTimeout(avvia, 0);
+  }catch(e){}
+})();
 /* ===================== MAGAZZINO AUTO (demo, solo admin) ===================== */
 var MZ_KEY='ea_magazzino_v1';
 var _mzEstera=false;
@@ -25112,7 +25196,7 @@ function onSchedaEsporreHTML(a){
   ].filter(function(r){ return String(r[1]||'').trim(); });
   var rata=null;
   try{ if(prezzo>0 && typeof sitoFinCalcola==='function') rata=sitoFinCalcola((typeof _sitoFin!=='undefined'&&_sitoFin)||SITO_FIN_DEF, prezzo, kw); }catch(e){}
-  var url=''; try{ url=waVideoUrl(a); }catch(e){}
+  var url=''; try{ url=fotoAutoLink(a); }catch(e){}   /* 14/12/2026: solo foto e video, senza richieste */
   var qr=url?('https://api.qrserver.com/v1/create-qr-code/?size=360x360&margin=0&data='+encodeURIComponent(url)):'';
   var risp=(listino>prezzo && prezzo>0)?(listino-prezzo):0;
   var css='@page{size:A4 portrait;margin:12mm}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#0f172a;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
@@ -25140,7 +25224,7 @@ function onSchedaEsporreHTML(a){
     +'<table>'+righe.map(function(r){ return '<tr><td class="k">'+E(r[0])+'</td><td class="v">'+E(r[1])+'</td></tr>'; }).join('')+'</table>'
     +'<div class="giu">'
     +(rata?('<div class="rata"><div class="r">da '+rata.rata+' €/mese</div><div class="s">con anticipo di '+mig(rata.anticipo)+' €</div><div class="n">Esempio indicativo di finanziamento, salvo approvazione della finanziaria. Chiedi in sede la tua rata su misura.</div></div>'):'<div style="flex:1"></div>')
-    +(qr?('<div class="qr"><img src="'+qr+'" alt="QR">Inquadra per foto, video e dettagli</div>'):'')
+    +(qr?('<div class="qr"><img src="'+qr+'" alt="QR">Inquadra per vedere foto e video</div>'):'')
     +'</div>'
     +'<div class="foot"><div><div class="az">EUROPA AUTO SRL</div>Via Nigra 4 · Paderno Dugnano (MI) · europaautosrl.it</div><div class="tel"><span style="font-size:17px;">Tel. / WhatsApp</span><br>02 9181820</div></div>'
     +'</body></html>';
@@ -34300,6 +34384,7 @@ function gxBlocca(cvId, k, on){
   try{ if(_crmTab==='automazioni') crmTab('automazioni'); }catch(e){}
   try{ if(document.getElementById('gx-pop')) gxPopup(true); }catch(e){}
   try{ setTimeout(function(){ gxCodaSync(); }, 800); }catch(e){}
+  try{ var _vv=document.getElementById('view-vendite'); if(_vv && _vv.classList.contains('active') && typeof cvVendRender==='function') cvVendRender(); }catch(e){}
   if(typeof tcToastNew==='function') tcToastNew((on?'\uD83D\uDEAB Bloccata: ':'\u2705 Sbloccata: ')+nm+' \u00b7 '+cl, true);
 }
 var GX_ULTIMO_GG=2;
@@ -34547,20 +34632,22 @@ function gxPagamentoFatto2(cvId, importo, modo, dove, mandaMail){
     }
   }catch(e){}
   var mail=gxModoMail(modo) && mandaMail;
-  /* dal contratto parte gia' la mail "Pagamento confermato" ad amministrazione
-     e contabilita': li' si manda solo quella al cliente, niente doppione */
-  if(mail) gxMailPagamento(cv, importo, modo, dove==='contratto');
+  /* 18/12/2026 (Davide): ad amministrazione e contabilita' la mail parte
+     SEMPRE quando l'estensione si attiva (anche contanti, anche dal
+     contratto), una volta sola per pratica. Al cliente solo per bonifico/POS. */
+  if(mail) gxMailPagamento(cv, importo, modo, true);
+  gxMailPagamentoInterna(cv, importo, modo, mail);
   try{ eaRinfrescaSchedaCliente(); }catch(e){}
   try{ if(_crmTab==='automazioni') crmTab('automazioni'); }catch(e){}
   if(typeof tcToastNew==='function') tcToastNew('\u2705 Estensione di garanzia pagata'+(mail?(dove==='contratto'?' \u00b7 mail di attivazione al cliente':' \u00b7 mail inviate a te, ad Arianna e al cliente'):(gxModoMail(modo)?' \u00b7 mail gi\u00e0 inviate':' \u00b7 contanti: nessuna mail')), true);
 }
-function gxMailPagamento(cv, importo, modo, soloCliente){
+function gxMailPagamento(cv, importo, modo, soloCliente, soloInterna, clienteAvvisato){
   var E=cvEsc, nome=cvNomeCliente(cv.cliente||{})||'', auto=gxAuto(cv), targa=gxTarga(cv);
   var periodo=gxConsTs(cv)
     ? ('dal <b>'+gxDd(gxConsTs(cv)+365*86400000)+'</b> al <b>'+gxDd(gxConsTs(cv)+730*86400000)+'</b> (dal 13\u00b0 al 24\u00b0 mese dalla consegna)')
     : 'per <b>24 mesi dalla consegna</b> del veicolo (12 mesi di garanzia contrattuale e 12 mesi di estensione)';
   var em=String((cv.cliente&&cv.cliente.email)||'').trim();
-  if(/.+@.+\..+/.test(em)){
+  if(!soloInterna && /.+@.+\..+/.test(em)){
     var hc='<p style="margin:0 0 12px;">'+E(gxSaluto(cv))+',</p>'
       +'<p style="margin:0 0 12px;">Le confermiamo di aver ricevuto il pagamento di <b>'+fcEu(importo)+' \u20ac</b> ('+E(gxModoEt(modo))+'). <b>L\u2019estensione di garanzia della Sua '+E(auto)+(targa?(' (targa '+E(targa)+')'):'')+' \u00e8 attiva.</b></p>'
       +'<p style="margin:0 0 12px;">La copertura sulle parti interne del motore \u00e8 valida '+periodo+', secondo le condizioni da Lei sottoscritte.</p>'
@@ -34574,8 +34661,12 @@ function gxMailPagamento(cv, importo, modo, soloCliente){
     +'Registrato su: '+(cv.statoVendita==='consegnato'?'intervento nella scheda del cliente (auto gi\u00e0 consegnata)':'contratto (auto non ancora consegnata)')+'<br>'
     +'Confermato da: '+E((typeof _currentUserEmail!=='undefined'&&_currentUserEmail)||'')+' il '+new Date().toLocaleString('it-IT')+'<br>'
     +'Venduta per mail: nessuna provvigione al venditore.</p>'
-    +(em?('<p style="margin:0 0 12px;">Al cliente ('+E(em)+') \u00e8 arrivata la conferma che l\u2019estensione \u00e8 attiva.</p>'):'<p style="margin:0 0 12px;">\u26a0 Il cliente non ha email: avvisalo tu.</p>');
+    +((soloInterna && !clienteAvvisato)?('<p style="margin:0 0 12px;">Al cliente non \u00e8 partita la mail di conferma ('+E(gxModoEt(modo))+'): avvisalo tu se serve.</p>'):'')+(em&&!(soloInterna&&!clienteAvvisato)?('<p style="margin:0 0 12px;">Al cliente ('+E(em)+') \u00e8 arrivata la conferma che l\u2019estensione \u00e8 attiva.</p>'):((soloInterna && !clienteAvvisato)?'':'<p style="margin:0 0 12px;">\u26a0 Il cliente non ha email: avvisalo tu.</p>'));
   if(!soloCliente) GX_MAIL_INTERNE.forEach(function(to){ try{ eaInviaMessaggio({ to:to, subject:'\uD83D\uDCB3 Estensione garanzia pagata \u2014 '+(targa||nome), html:(typeof eaMailWrap==='function')?eaMailWrap(hi):hi }); }catch(e){} });
+}
+function gxMailPagamentoInterna(cv, importo, modo, clienteAvvisato){
+  try{ eaPrenotaInvio('gxpagint:'+cv.id, function(ok){ if(ok) gxMailPagamento(cv, importo, modo, false, true, !!clienteAvvisato); }); }
+  catch(e){ gxMailPagamento(cv, importo, modo, false, true, !!clienteAvvisato); }
 }
 /* riquadro sulle schede NON consegnate */
 function cvGarExtBox(cv){
@@ -34589,8 +34680,10 @@ function cvGarExtBox(cv){
     if(acc) testo='\u2705 <b>Estensione firmata online</b> da '+cvEsc(acc.nome||'')+' il '+gxDd(acc.ts)+' ('+fcEu(acc.prezzo)+' \u20ac, venduta per mail: niente provvigione). Il bonifico si conferma dai pagamenti.';
     else if(g.delibera && g.delibera.ts && !g.delibera.errore) testo='Offerta inviata per mail il '+gxDd(g.delibera.ts)+' ('+fcEu(g.delibera.prezzo)+' \u20ac, valida fino al '+gxDd(g.delibera.scadenza)+'). Se non la firma, si propone alla consegna.';
     else if(g.delibera && g.delibera.errore) testo='\u26a0 Mail dell\u2019offerta non inviata: '+cvEsc(g.delibera.errore);
-    else if(cv.finDelibera && cv.finDelibera.confermata) testo='L\u2019offerta per mail parte a breve';
-    else testo='L\u2019offerta per mail parte quando la delibera \u00e8 confermata';
+    else if(gxBloccato(cv,'delibera')) testo='<b>Offerta per mail bloccata</b>: non parte. <button onclick="gxBlocca(\''+cvEsc(cv.id)+'\',\'delibera\',false)" style="margin-left:4px;padding:3px 9px;border-radius:6px;border:1px solid #bbf7d0;background:#fff;color:#166534;font-family:inherit;font-weight:800;font-size:11.5px;cursor:pointer;">Sblocca</button>';
+    else if(typeof gxCasaCopre==='function' && gxCasaCopre(cv)) testo='Offerta per mail: non parte, '+cvEsc(gxCasaMotivo(gxCasaCopre(cv)));
+    else { testo=(cv.finDelibera && cv.finDelibera.confermata)?'L\u2019offerta per mail parte a breve':((typeof cvHaFinanziamento==='function' && !cvHaFinanziamento(cv))?'Vendita senza finanziamento: dopo '+GX_VEND_GG+' giorni ti chiedo se mandare l\u2019offerta per mail':'L\u2019offerta per mail parte quando la delibera \u00e8 confermata');
+      testo+=' <button onclick="gxBlocca(\''+cvEsc(cv.id)+'\',\'delibera\',true)" style="margin-left:4px;padding:3px 9px;border-radius:6px;border:1px solid #fecaca;background:#fff;color:#dc2626;font-family:inherit;font-weight:800;font-size:11.5px;cursor:pointer;">\uD83D\uDEAB Non mandarla</button>'; }
     return '<div onclick="event.stopPropagation()" style="margin-top:10px;padding:8px 10px;border-radius:9px;background:'+(acc?'#f0fdf4':'#f8fbff')+';border:1px solid '+(acc?'#bbf7d0':'#dbeafe')+';font-size:12px;color:#1e3a8a;cursor:default;">\uD83D\uDEE1\uFE0F '+testo+'</div>';
   }catch(e){ return ''; }
 }
@@ -39358,6 +39451,14 @@ function cvVendAvanzaStato(cv){
   var incassato=pags.filter(function(x){return x.confermato;}).reduce(function(s,x){return s+cvNum(x.importo);},0);
   var t=(typeof cvCalcola==='function')?cvCalcola(cv):{totaleScontato:0};
   var saldata = pags.length>0 && incassato >= ((t.totaleScontato||0)-0.01);
+  /* 18/12/2026 (Davide): due pratiche restavano per sempre "in attesa
+     pagamento": (1) niente da pagare, perche' la permuta vale quanto l'auto;
+     (2) tutto finanziato: i soldi li manda la finanziaria, di solito dopo la
+     consegna. Con delibera confermata il finanziamento conta come coperto. */
+  var nienteDaPagare = (t.totaleScontato||0) <= 0.01;
+  var finDeliberato = !!(cv.finDelibera && cv.finDelibera.confermata);
+  var finAttesa = finDeliberato ? pags.filter(function(x){ return !x.confermato && (x.tipo==='Finanziamento' || /finanziamento/i.test(x.metodo||'')); }).reduce(function(s,x){ return s+cvNum(x.importo); },0) : 0;
+  if(nienteDaPagare || (incassato+finAttesa) >= ((t.totaleScontato||0)-0.01)) saldata = true;
   /* ===== LA CAPARRA E LE SUE INTEGRAZIONI =====
      Il controllo cercava la parola "caparra" dentro il tipo e pretendeva che
      tutte le voci trovate fossero confermate. Con le integrazioni \u2014 che
@@ -39374,7 +39475,7 @@ function cvVendAvanzaStato(cv){
   var senzaCaparra = finanziata && cap.length===0;
   var deliberaOk = !finanziata || !!(cv.finDelibera && cv.finDelibera.confermata);
   if(cv.immatricolatoTs){ nuovo = saldata ? 'da_consegnare' : (deliberaOk ? 'in_attesa_pagamento' : 'in_attesa_delibera'); }
-  else if(!caparraConf && !senzaCaparra){ nuovo = 'in_attesa_pagamento'; }
+  else if(!caparraConf && !senzaCaparra && !nienteDaPagare){ nuovo = 'in_attesa_pagamento'; }
   else if(!deliberaOk){ nuovo = 'in_attesa_delibera'; }        /* caparra incassata (o non prevista): serve la delibera */
   else if(cvFirmaMancante(cv)){ nuovo = 'in_attesa_firma'; }   /* delibera fatta, manca la firma */
   else { nuovo = 'in_attesa_immatricolazione'; }
@@ -40891,7 +40992,7 @@ function tgOlioHtml(f){
       +'<br><span style="color:'+(o.certezza==='bassa'?'#b91c1c':'#a16207')+';">Affidabilità: '+tgEsc(o.certezza||'media')+' — controlla sempre con la scheda del costruttore.</span>'
       +((o.fonti||[]).length?(' Fonti: '+o.fonti.map(function(u){ return '<a href="'+tgEsc(u)+'" target="_blank" rel="noopener" style="color:#1a4fa0;">'+tgEsc(u.replace(/^https?:\/\/(www\.)?/,'').split('/')[0])+'</a>'; }).join(', ')):'')
       +'<div style="margin-top:6px;"><button type="button" onclick="tgOlioInFattura()" style="'+bt+'border:1px solid #16a34a;background:#f0fdf4;color:#166534;">➕ Metti nella riga OLIO MOTORE</button></div>';
-  } else h+='<span style="color:#a16207;">L’olio si cerca <b>da solo</b> quando apri la fattura e va nella riga OLIO MOTORE: prima dal <b>libretto del cliente</b> in archivio (tipo motore P.5), altrimenti da marca, modello, cilindrata e potenza. <b>✨ Trova olio con AI</b> serve solo per rifare la ricerca.</span>';
+  } else h+='<span style="color:#a16207;">Se sai gi\u00e0 che olio va, scrivilo nella riga OLIO MOTORE. Se non lo sai, premi <b>✨ Trova olio con AI</b>: cerca prima dal <b>libretto del cliente</b> in archivio (tipo motore P.5), altrimenti da marca, modello, cilindrata e potenza, e lo mette nella riga OLIO MOTORE.</span>';
   return h+'</div></div>';
 }
 function tgOlioStato(t, col){ var el=document.getElementById('tg-olio-out'); if(el){ el.style.color=col||'#78350f'; el.innerHTML=t; } }
@@ -41090,10 +41191,8 @@ function tgOlioAuto(){
     var chiave=tgOlioChiave();
     if(!chiave) return;
     if(f.olio && (!f.olio.chiave || f.olio.chiave===chiave)){ tgOlioInFattura(true); return; }
-    if(window._tgOlioInCorso===_tgId+'|'+chiave) return;
-    window._tgOlioInCorso=_tgId+'|'+chiave;
-    window._tgLib=null;
-    tgCercaOlio(true);
+    /* 17/12/2026 (Davide): la ricerca con l'AI non parte piu' da sola
+       (costa credito e spesso l'olio lo sai gia'): si preme "Trova olio con AI". */
   }catch(e){}
 }
 
