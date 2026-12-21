@@ -22459,6 +22459,23 @@ function pmComeFirmata(p){
   if(p.firmatoDalCliente) return 'dal cliente, firma + dichiarazioni';
   return 'in concessionaria';
 }
+/* 21/12/2026 (Davide): alcune mail "Perizia firmata" non arrivavano. Le due
+   mail partono insieme come prima; quella che non riesce si riprova (fino a
+   3 volte) e l'esito si scrive sulla perizia (rec.mailFirma), cosi' in
+   Permute si vede se e perche' una mail non e' partita. */
+function pmInviaConRiprova(m, tent, cb){
+  var copia={}; for(var k in m){ if(Object.prototype.hasOwnProperty.call(m,k)) copia[k]=m[k]; }
+  var p; try{ p=eaInviaMessaggio(copia); }catch(e){ p=Promise.reject(e); }
+  Promise.resolve(p).then(function(r){ if(r && (r.error || r.ok===false)) throw new Error(String(r.error||r.message||'errore del servizio mail')); cb(null); })
+    .catch(function(e){ if(tent<3) setTimeout(function(){ pmInviaConRiprova(m, tent+1, cb); }, tent*2500); else cb(String((e&&e.message)||e).slice(0,140)); });
+}
+function pmAvvisaInterniSicuro(msg, fine){
+  var esiti=[], n=PM_MAIL_INTERNE.length;
+  PM_MAIL_INTERNE.forEach(function(dest){
+    var m={}; for(var k in msg){ if(Object.prototype.hasOwnProperty.call(msg,k)) m[k]=msg[k]; } m.to=dest;
+    pmInviaConRiprova(m, 1, function(err){ esiti.push({ to:dest, ok:!err, err:err||'' }); if(esiti.length===n && fine) fine(esiti); });
+  });
+}
 function pmAvvisaInterni(msg){
   try{
     if(typeof eaInviaMessaggio!=='function' || !msg) return;
@@ -22512,6 +22529,9 @@ function pmStatoLinkHTML(p){
     if(p.linkApertoTs) r.push(['#15803d','\uD83D\uDC41 Aperto dal cliente il '+pmFmtDataOra(p.linkApertoTs)+(Number(p.linkAperture)>1?(' ('+p.linkAperture+' volte, ultima '+pmFmtDataOra(p.linkUltimaAperturaTs||p.linkApertoTs)+')'):'')+(p.linkApertoScaduto?' \u2014 <b style="color:#b91c1c;">a link gi\u00e0 scaduto</b>':'')]);
     else r.push(['#b45309','\uD83D\uDC41 Il cliente non ha mai aperto il link']);
   }
+  if(p.mailFirma && p.mailFirma.esiti){ var _ko=p.mailFirma.esiti.filter(function(x){ return !x.ok; });
+    r.push(_ko.length ? ['#b91c1c','\u26a0\ufe0f Mail \u00abPerizia firmata\u00bb non partita a '+_ko.map(function(x){ return pmEsc(x.to)+(x.err?(' ('+pmEsc(x.err)+')'):''); }).join(', ')]
+                      : ['#15803d','\u2709\ufe0f Mail \u00abPerizia firmata\u00bb inviata il '+pmFmtDataOra(p.mailFirma.ts)]); }
   if(p.firmaTentataTs) r.push(['#b91c1c','\u26a0\ufe0f Firma tentata il '+pmFmtDataOra(p.firmaTentataTs)+(p.firmaEmailTentata?(' da '+pmEsc(p.firmaEmailTentata)):'')+' ma <b>non salvata</b>'+(p.firmaErrore?(' \u00b7 '+pmEsc(p.firmaErrore)):'')+'. La perizia firmata \u00e8 nella mail \u201cPerizia firmata\u201d.']);
   return '<div style="font-size:11.5px;line-height:1.5;margin-bottom:8px;padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;">'
     +r.map(function(x){ return '<div style="color:'+x[0]+';">'+x[1]+'</div>'; }).join('')+'</div>';
@@ -23680,12 +23700,15 @@ function pmClientSubmit(){
           +'<br><a href="mailto:'+pmEsc(rec.email)+'" style="color:#1a4fa0;font-weight:700;text-decoration:none;">Rispondi al cliente</a>'
           +'</div>';
       }
-      pmAvvisaInterni({
+      pmAvvisaInterniSicuro({
         subject:(_ko?'\u26a0\ufe0f ':'')+'Perizia firmata \u2014 '+((rec.cliente||'cliente')+' \u00b7 '+(rec.modello||'')).trim()+(_ko?' (gestionale non aggiornato)':''),
         html:_banner+_chi+(_phtml || '<p>Il cliente ha firmato la perizia. Aprila nel gestionale, sezione Permute.</p>'),
         text:'Il cliente '+(rec.cliente||'')+' ha firmato la perizia di '+(rec.modello||'')+'.'
              +(rec.email?(' Email indicata dal cliente: '+rec.email+'.'):'')
              +(_ko?' ATTENZIONE: il gestionale non si e\' aggiornato, la perizia va aggiornata a mano nella sezione Permute.':' La trovi nel gestionale, sezione Permute.')
+      }, function(esiti){
+        /* com'e' andata la mail resta sulla perizia: in Permute si vede */
+        try{ rec.mailFirma={ ts:Date.now(), esiti:esiti }; if(_sb2) _sb2.from('permute_app').update({ data:rec }).eq('id', String(rec.id)).then(function(){}, function(){}); }catch(e){}
       });
     }catch(e){}
   };
@@ -30718,6 +30741,10 @@ function clRenderDettaglio(){
           +(x.daCalendario?' \u00b7 dal calendario':'')
           +'</div>'
           +((x.promTagliando&&x.promTagliando.data&&!x.promTagliando.annullato)?('<div style="margin-top:4px;font-size:11.5px;font-weight:700;color:'+(x.promTagliando.inviatoTs?(x.promTagliando.esito==='inviata'?'#166534':'#b45309'):'#1a4fa0')+';">\uD83D\uDD27 '+(x.promTagliando.inviatoTs?(x.promTagliando.esito==='inviata'?('promemoria tagliando inviato il '+new Date(x.promTagliando.inviatoTs).toLocaleDateString('it-IT')):clEsc(x.promTagliando.esito||'')):('promemoria tagliando per mail il '+x.promTagliando.data.split('-').reverse().join('/')))+'</div>'):'')
+          /* 19/12/2026: com'e' stata pagata la proforma (e quindi se la mail e' partita) */
+          +(f.numero?((x.fatturaTagPagamento&&x.fatturaTagPagamento.modo)
+              ? ('<div style="margin-top:4px;font-size:11.5px;font-weight:800;color:#166534;">\uD83D\uDCB6 Pagata: '+clEsc(eaPagModoEt(x.fatturaTagPagamento.modo))+((x.fatturaTagPagamento.daNome||x.fatturaTagPagamento.da)?(' \u00b7 indicato da '+clEsc(x.fatturaTagPagamento.daNome||x.fatturaTagPagamento.da)):'')+(x.fatturaTagPagamento.ts?(' il '+new Date(x.fatturaTagPagamento.ts).toLocaleDateString('it-IT')):'')+' \u00b7 mail ad amministrazione e contabilit\u00e0 inviata</div>')
+              : ('<div style="margin-top:4px;font-size:11.5px;font-weight:800;color:#b45309;">\u23F3 Pagamento non ancora indicato: lo chiedo a chi preme \u00abScarica proforma\u00bb</div>')):'')
           +(x.pagamentoGx?(x.pagamentoGx.confermato
               ? ('<div style="margin-top:4px;font-size:11.5px;font-weight:800;color:#166534;">\u2705 Pagato ('+clEsc(gxModoEt(x.pagamentoGx.modo))+') \u00b7 estensione attiva</div>')
               : ('<div style="margin-top:4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><span style="font-size:11.5px;font-weight:800;color:#9a3412;background:#fff7ed;border:1px solid #fed7aa;padding:3px 8px;border-radius:7px;">\u23f3 Pagamento da confermare \u00b7 '+fcEu(x.pagamentoGx.importo)+' \u20ac</span>'
@@ -33962,6 +33989,13 @@ function gxCasaCambia(marca, anni){
   var n=parseFloat(String(anni).replace(',','.')); if(isNaN(n)||n<0){ alert('Scrivi gli anni di garanzia della casa (es. 3).'); return; }
   t.marche[m]=n; gxCasaSalvaTab(t);
 }
+/* 21/12/2026 (Davide): l'offerta di estensione parte quando la delibera e'
+   confermata OPPURE quando il finanziamento e' liquidato (pagamento
+   "Finanziamento" confermato): a volte la delibera si inserisce all'ultimo.
+   Solo prima della consegna. */
+function gxFinLiquidato(cv){ return ((cv&&cv.pagamenti)||[]).some(function(p){ return p && p.confermato && (p.tipo==='Finanziamento' || /finanziamento/i.test(p.metodo||'')) && cvNum(p.importo)>0; }); }
+function gxFinOk(cv){ return !!(cv && ((cv.finDelibera && cv.finDelibera.confermata) || gxFinLiquidato(cv))); }
+function gxStatoOkOfferta(cv, PRIMA){ return PRIMA.indexOf(cv.statoVendita)>=0; }   /* prima della consegna: senza liquidazione l'auto non si ritira */
 function gxIdonea(cv, fase){
   if(!gxEContratto(cv)) return false;
   /* prima della scadenza vale anche per i contratti vecchi (Davide, 06/12) */
@@ -34206,7 +34240,7 @@ function gxAnteprima(){
       return;
     }
     /* 1) dopo la delibera */
-    if(PRIMA.indexOf(cv.statoVendita)>=0 && cv.finDelibera && cv.finDelibera.confermata && !g.delibera && !g.tentDel){
+    if(gxStatoOkOfferta(cv,PRIMA) && gxFinOk(cv) && !g.delibera && !g.tentDel){   /* 21/12/2026: delibera confermata o finanziamento liquidato */
       if(!(+(cv.contrattoTs||0)>=GX_DAL)) return;
       if(km==null){ out.esclusi.push(Object.assign({}, base, { fase:'delibera', motivo:'offerta dopo la delibera: km non indicati' })); return; }
       if(km>=GX_KM_MAX){ out.esclusi.push(Object.assign({}, base, { fase:'delibera', motivo:'offerta dopo la delibera: '+km.toLocaleString('it-IT')+' km, oltre 50.000' })); return; }
@@ -34406,7 +34440,7 @@ function gxControlla(){
       if(gxHaEstensione(cv)) continue;
       var g=cv.garExt||{};
       /* 1) delibera confermata, prima della consegna */
-      if(!_srv && gxIdonea(cv,'delibera') && !gxCasaCopre(cv) && PRIMA.indexOf(cv.statoVendita)>=0 && cv.finDelibera && cv.finDelibera.confermata && !g.delibera && !g.tentDel && !gxBloccato(cv,'delibera')){
+      if(!_srv && gxIdonea(cv,'delibera') && !gxCasaCopre(cv) && gxStatoOkOfferta(cv,PRIMA) && gxFinOk(cv) && !g.delibera && !g.tentDel && !gxBloccato(cv,'delibera')){
         g.tentDel=now; cv.garExt=g; cv.updatedAt=now; cvSave(list);
         (function(x){ gxInvia(x, 'delibera', function(err){ if(err){ gxSalva(x.id, function(gg){ gg.delibera={ ts:Date.now(), errore:err }; }); try{ notifPush('Offerta garanzia 24 mesi NON inviata a '+(cvNomeCliente(x.cliente||{})||'')+': '+err, '🛡️', {tipo:'auto', refId:x.id, ruoli:['admin']}); }catch(e){} } }); })(cv);
         return;   /* una al giro */
@@ -34682,7 +34716,7 @@ function cvGarExtBox(cv){
     else if(g.delibera && g.delibera.errore) testo='\u26a0 Mail dell\u2019offerta non inviata: '+cvEsc(g.delibera.errore);
     else if(gxBloccato(cv,'delibera')) testo='<b>Offerta per mail bloccata</b>: non parte. <button onclick="gxBlocca(\''+cvEsc(cv.id)+'\',\'delibera\',false)" style="margin-left:4px;padding:3px 9px;border-radius:6px;border:1px solid #bbf7d0;background:#fff;color:#166534;font-family:inherit;font-weight:800;font-size:11.5px;cursor:pointer;">Sblocca</button>';
     else if(typeof gxCasaCopre==='function' && gxCasaCopre(cv)) testo='Offerta per mail: non parte, '+cvEsc(gxCasaMotivo(gxCasaCopre(cv)));
-    else { testo=(cv.finDelibera && cv.finDelibera.confermata)?'L\u2019offerta per mail parte a breve':((typeof cvHaFinanziamento==='function' && !cvHaFinanziamento(cv))?'Vendita senza finanziamento: dopo '+GX_VEND_GG+' giorni ti chiedo se mandare l\u2019offerta per mail':'L\u2019offerta per mail parte quando la delibera \u00e8 confermata');
+    else { testo=gxFinOk(cv)?'L\u2019offerta per mail parte a breve':((typeof cvHaFinanziamento==='function' && !cvHaFinanziamento(cv))?'Vendita senza finanziamento: dopo '+GX_VEND_GG+' giorni ti chiedo se mandare l\u2019offerta per mail':'L\u2019offerta per mail parte quando la delibera \u00e8 confermata o il finanziamento \u00e8 liquidato');
       testo+=' <button onclick="gxBlocca(\''+cvEsc(cv.id)+'\',\'delibera\',true)" style="margin-left:4px;padding:3px 9px;border-radius:6px;border:1px solid #fecaca;background:#fff;color:#dc2626;font-family:inherit;font-weight:800;font-size:11.5px;cursor:pointer;">\uD83D\uDEAB Non mandarla</button>'; }
     return '<div onclick="event.stopPropagation()" style="margin-top:10px;padding:8px 10px;border-radius:9px;background:'+(acc?'#f0fdf4':'#f8fbff')+';border:1px solid '+(acc?'#bbf7d0':'#dbeafe')+';font-size:12px;color:#1e3a8a;cursor:default;">\uD83D\uDEE1\uFE0F '+testo+'</div>';
   }catch(e){ return ''; }
@@ -39458,7 +39492,9 @@ function cvVendAvanzaStato(cv){
   var nienteDaPagare = (t.totaleScontato||0) <= 0.01;
   var finDeliberato = !!(cv.finDelibera && cv.finDelibera.confermata);
   var finAttesa = finDeliberato ? pags.filter(function(x){ return !x.confermato && (x.tipo==='Finanziamento' || /finanziamento/i.test(x.metodo||'')); }).reduce(function(s,x){ return s+cvNum(x.importo); },0) : 0;
-  if(nienteDaPagare || (incassato+finAttesa) >= ((t.totaleScontato||0)-0.01)) saldata = true;
+  /* 21/12/2026: il finanziamento conta solo quando e' liquidato (pagamento
+     confermato): senza liquidazione l'auto non si consegna. */
+  if(nienteDaPagare) saldata = true;
   /* ===== LA CAPARRA E LE SUE INTEGRAZIONI =====
      Il controllo cercava la parola "caparra" dentro il tipo e pretendeva che
      tutte le voci trovate fossero confermate. Con le integrazioni \u2014 che
@@ -41422,7 +41458,12 @@ function tgGenera(){
   try{ ccSync(list[i]); }catch(e){}
   if(typeof tcToastNew==='function') tcToastNew('\uD83E\uDDFE Fattura tagliando n. '+num+'/'+y+' generata', true);
   tgRender();
-  tgScarica(_tgId);
+  /* 19/12/2026 (Davide): la proforma si prepara prima che il cliente paghi
+     (spesso dalla scheda cliente): qui si scarica e basta. Come ha pagato il
+     cliente si chiede a chi la scarica per consegnarla (Scarica proforma /
+     Scarica di nuovo), e da li' parte la mail ad amministrazione e contabilita'. */
+  if(typeof getCurrentRole==='function' && getCurrentRole()==='admin'){ try{ tgStampa(_tgId); }catch(e){ console.warn('tgStampa', e); } }
+  else tgScarica(_tgId);   /* chi non e' amministratore indica subito il pagamento */
   var _idPf=_tgId; setTimeout(function(){ try{ pfTagChiedi(_idPf); }catch(e){ console.warn('pfTagChiedi', e); } }, 600);
 }
 /* ===== PROMEMORIA TAGLIANDO DALLA PROFORMA (06/12/2026, Davide) =====
@@ -41626,7 +41667,9 @@ function tgScarica(id, forza){
     notaPrec:(prec&&prec.nota)||'',
     /* scarica e basta: il pagamento non e' ancora noto, si chiedera' la
        prossima volta (non viene registrato nulla) */
-    onSalta:function(){ try{ tgStampa(id); }catch(e){} },
+    /* 19/12/2026 (Davide): solo l'amministratore puo' scaricarla senza dire
+       come ha pagato il cliente; gli altri (Rudy) devono rispondere prima. */
+    onSalta:((typeof getCurrentRole==='function' && getCurrentRole()==='admin') ? function(){ try{ tgStampa(id); }catch(e){} } : null),
     onOk:function(rec){
       try{
         var _fo=tgListaFonte(), list=_fo.list;
