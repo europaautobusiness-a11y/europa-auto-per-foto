@@ -21047,7 +21047,7 @@ function sinCard(s){
     if(SIN_NEXT[st]){
       html+='<button onclick="event.stopPropagation();sinProssimoStato(\''+s.id+'\')" style="padding:6px 10px;border-radius:6px;border:none;background:#16a34a;color:#fff;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;">Cambia stato →</button>';
     }
-    if(s.numeroSinistro){
+    if(s.numeroSinistro || (s.stato && s.stato!=='attesa_apertura')){
       html+='<button onclick="event.stopPropagation();sinCessione(\''+s.id+'\')" style="padding:6px 10px;border-radius:6px;border:1px solid #16a34a;background:#f0fdf4;color:#15803d;font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;">📥 Cessione</button>';
     }
     /* 05/12/2026: ordine di lavoro da lasciare al cliente alla consegna,
@@ -21429,12 +21429,27 @@ function sinApriSinistro(id){
 }
 
 // Documento Cessione del credito precompilato (stampa / salva PDF, firma a penna)
+/* 22/12/2026 (Davide): il PDF si salva gia' col nome giusto
+   ("Fattura ROSSI n 12-2026"): il nome proposto da "Salva come PDF" e' il
+   titolo della pagina, che si cambia solo durante la stampa. */
+function sinCognome(nome){
+  var n=String(nome||'').trim().replace(/\s+/g,' '); if(!n) return '';
+  if(/\b(s\.?r\.?l\.?s?|s\.?p\.?a|s\.?n\.?c|s\.?a\.?s|soc|societ)/i.test(n)) return n;
+  var w=n.split(' '); return w.length<=2 ? w[0] : w.slice(0,-1).join(' ');
+}
+function sinPrintNome(titolo){
+  var vecchio=document.title, t=String(titolo||'Documento').replace(/[\\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim();
+  try{ document.title=t; window.print(); }catch(e){}
+  setTimeout(function(){ document.title=vecchio; }, 1500);
+}
 function sinCessione(id){
   var s=sinById(id); if(!s) return;
-  if(!s.numeroSinistro){ alert('La cessione si genera quando il sinistro è aperto (serve il numero sinistro).'); return; }
+  /* 22/12/2026 (Davide): se il sinistro e' stato aperto a mano senza numero,
+     la cessione si scarica lo stesso, con lo spazio per scriverlo a penna. */
+  if(!s.numeroSinistro && (s.stato||'attesa_apertura')==='attesa_apertura'){ alert('La cessione si scarica quando il sinistro \u00e8 aperto.'); return; }
   var oggi=new Date();
   var dataIt=String(oggi.getDate()).padStart(2,'0')+'-'+String(oggi.getMonth()+1).padStart(2,'0')+'-'+oggi.getFullYear();
-  var nome=sinEsc(s.nome||''), res=sinEsc(s.residenza||s.indirizzo||''), targa=sinEsc(s.targa||''), num=sinEsc(s.numeroSinistro||'');
+  var nome=sinEsc(s.nome||''), res=sinEsc(s.residenza||s.indirizzo||''), targa=sinEsc(s.targa||''), num=s.numeroSinistro?sinEsc(s.numeroSinistro):'________________';
   var doc=''
     +'<div class="cess-doc" style="font-family:Arial,Helvetica,sans-serif;color:#000;max-width:760px;margin:0 auto;padding:24px;font-size:13px;line-height:1.6;">'
     +'<h2 style="text-align:center;font-size:18px;margin:0 0 22px;">CESSIONE DI CREDITO</h2>'
@@ -21455,7 +21470,7 @@ function sinCessione(id){
   if(!pa){ pa=document.createElement('div'); pa.id='sin-print'; document.body.appendChild(pa); }
   pa.innerHTML=doc; pa.style.display='block';
   document.body.classList.add('sin-printing');
-  setTimeout(function(){ try{ window.print(); }catch(e){} }, 200);
+  setTimeout(function(){ sinPrintNome('Cessione credito '+sinCognome(s.nome)+(s.targa?(' '+s.targa):'')); }, 200);
   setTimeout(function(){ pa.style.display='none'; document.body.classList.remove('sin-printing'); }, 1500);
 }
 
@@ -21683,7 +21698,7 @@ function sinForm(id){
   if(sinVedePreventivo()){
     html+='<div style="margin-top:14px;padding-top:14px;border-top:1px solid #e2e8f0;"><button onclick="sinPreventivo(\''+s.id+'\')" style="width:100%;padding:11px;border-radius:8px;border:1px dashed #1a4fa0;background:#f8fafc;color:#1a4fa0;font-family:inherit;font-size:14px;font-weight:700;cursor:pointer;">🧾 Preventivo di riparazione</button></div>';
   }
-  if(s.numeroSinistro){
+  if(s.numeroSinistro || (s.stato && s.stato!=='attesa_apertura')){
     html+='<div style="margin-top:10px;"><button onclick="sinCessione(\''+s.id+'\')" style="width:100%;padding:11px;border-radius:8px;border:1px dashed #16a34a;background:#f0fdf4;color:#15803d;font-family:inherit;font-size:14px;font-weight:700;cursor:pointer;">📄 Cessione del credito (stampa)</button></div>';
   }
   html+='</div>';
@@ -42803,7 +42818,7 @@ function fcNcStampa(id, idx){
   var pa=document.getElementById('sin-print');
   if(!pa){ pa=document.createElement('div'); pa.id='sin-print'; document.body.appendChild(pa); }
   pa.innerHTML=doc; pa.style.display='block'; document.body.classList.add('sin-printing');
-  setTimeout(function(){ try{ window.print(); }catch(e){} },200);
+  setTimeout(function(){ sinPrintNome('Nota di credito '+sinCognome((s.fatturaCarr&&s.fatturaCarr.nome)||s.nome)+(n.numero?(' n '+n.numero+'-'+(n.anno||'')):'')); },200);
   setTimeout(function(){ pa.style.display='none'; document.body.classList.remove('sin-printing'); },1500);
 }
 function fcStampa(id){
@@ -42920,7 +42935,7 @@ function fcStampa(id){
   var pa=document.getElementById('sin-print');
   if(!pa){ pa=document.createElement('div'); pa.id='sin-print'; document.body.appendChild(pa); }
   pa.innerHTML=doc; pa.style.display='block'; document.body.classList.add('sin-printing');
-  setTimeout(function(){ try{ window.print(); }catch(e){} },200);
+  setTimeout(function(){ sinPrintNome('Fattura '+sinCognome(f.nome||s.nome)+(f.numero?(' n '+f.numero+'-'+f.anno):'')); },200);
   setTimeout(function(){ pa.style.display='none'; document.body.classList.remove('sin-printing'); },1500);
 }
 
