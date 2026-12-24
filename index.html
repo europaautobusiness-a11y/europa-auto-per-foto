@@ -7701,9 +7701,19 @@ function pProvvDiCv(cvId, reg){
   for(var i=0;i<reg.length;i++){ if(reg[i] && reg[i].cvId===cvId) return {i:i, r:reg[i]}; }
   return null;
 }
+/* 23/12/2026 (Davide): una vendita fatta dall'account dell'amministratore
+   non da' provvigione a Rudy. Conta chi ha fatto il contratto; se il
+   preventivo l'aveva fatto il venditore, la vendita resta sua. Contratti di
+   prima, senza questi dati: come prima. */
+function pVenditaAdmin(cv){
+  if(!cv || cv.contrattoDaRuolo!=='admin') return false;
+  return !cv.creatoDaRuolo || cv.creatoDaRuolo==='admin';
+}
 function pProvvAuto(cv){
   try{
     if(!cv || !cv.id || !cv.isContratto) return;
+    if(pVenditaAdmin(cv)) return;   /* venduta dall'amministratore: niente provvigione */
+    if(cv.provvIgnorata || pTombHa('cv:'+cv.id)) return;   /* provvigione cancellata a mano: non si ricrea */
     if(typeof cvIsStorico==='function' && cvIsStorico(cv)) return;
     if(cv.origine==='sicom_ap' || cv.deleted) return;
     var reg=pLoadReg()||[];
@@ -7934,7 +7944,9 @@ function pProvvMostrata(r){
 function pBonusGaranziaMotore(cv){
   try{
     if(!cv || !cv.garanziaMotore || !cv.garanziaMotore.acquistata) return;
+    if(pVenditaAdmin(cv)) return;
     var reg=pLoadReg()||[], idGar=String(cv.id)+'#garanzia';
+    if(pTombHa('cv:'+idGar)) return;   /* cancellata a mano */
     for(var i=0;i<reg.length;i++){ if(reg[i] && reg[i].cvId===idGar) return; }   /* gia' segnata */
     var b=(typeof CV_GAR_MOTORE!=='undefined')?CV_GAR_MOTORE.provv:10;
     var ts=cv.consegnatoTs||cv.garanziaMotore.ts||Date.now(), d=new Date(ts);
@@ -9299,6 +9311,26 @@ function pElimina(id) {
      toglie solo la riga dal registro provvigioni. Il contratto resta dov'e'.
      Chiedere la cosa sbagliata faceva rinunciare a un'operazione innocua. */
   if (!confirm('Togliere questa provvigione dal registro?\n\nLa vendita non viene toccata: contratto, fattura e scheda cliente restano come sono.')) return;
+  /* 23/12/2026 (Davide): la provvigione cancellata tornava (a volte 2-3
+     volte). Il gestionale vedeva il contratto senza provvigione e ne creava
+     una nuova, con un altro numero, che la lapide non copriva. Ora si segna
+     anche il contratto: la sua provvigione automatica non si ricrea piu'. */
+  try{
+    var _rDel=pLoadReg().filter(function(r){ return r && String(r.id)===String(id); })[0];
+    if(_rDel && _rDel.cvId){
+      pTombAdd('cv:'+_rDel.cvId);
+      if(!/#garanzia$/.test(String(_rDel.cvId)) && typeof cvById==='function'){
+        var _cvDel=cvById(_rDel.cvId);
+        if(_cvDel && !_cvDel.provvIgnorata){
+          _cvDel.provvIgnorata=true; _cvDel.provvIgnorataTs=Date.now();
+          try{ _cvDel.provvIgnorataDa=((typeof _currentUserEmail!=='undefined'&&_currentUserEmail)||''); }catch(e){}
+          _cvDel.updatedAt=Date.now();
+          cvSave(cvLoad().map(function(x){ return x.id===_cvDel.id ? _cvDel : x; }));
+          try{ if(typeof supaUpsert==='function') supaUpsert('preventivi', _cvDel); }catch(e){}
+        }
+      }
+    }
+  }catch(e){ console.warn('pElimina contratto', e); }
   pSaveReg(pLoadReg().filter(r => String(r.id) !== String(id)));
   try{ _pRegCache = _pRegCache.filter(function(r){ return String(r.id) !== String(id); }); }catch(e){}
   pTombAdd(id);
@@ -12175,7 +12207,12 @@ function presenzeAggiungiDipendente() {
   if(errEl) errEl.style.display='none';
 
   var list = loadDipendenti();
-  if (list.find(function(d){ return d.email===email; })) {
+  var _gia=list.find(function(d){ return d.email===email; });
+  if (_gia && _gia.cessato) {
+    if(errEl){errEl.textContent='Questa email era di '+(_gia.nome||'un dipendente')+', non pi\u00f9 in servizio: usa \u00abRiattiva\u00bb nell\u2019elenco qui sotto.';errEl.style.display='block';}
+    return;
+  }
+  if (_gia) {
     if(errEl){errEl.textContent='Dipendente con questa email già presente.';errEl.style.display='block';}
     return;
   }
@@ -12197,19 +12234,43 @@ function presenzeAggiungiDipendente() {
   gsJsonp({ action:'upsert', sheet:PRESENZE_SHEET, record:{ tipo:'dipendente', nome:nome, email:email, ruolo:ruolo, sede:sede } });
 }
 
+/* 24/12/2026 (Davide): "Rimuovi" cancellava il dipendente solo su questo
+   computer: dal cloud (e dal foglio Google) tornava al giro dopo, e intanto
+   le sue timbrature passate perdevano il suo orario (si contavano con quello
+   standard). Ora non si cancella piu': si segna "non piu' in servizio".
+   Sparisce dagli elenchi di lavoro, le timbrature e i riepiloghi restano
+   com'erano, e si puo' riattivare. */
 function presenzeRimuoviDipendente(email) {
   if (!isAdmin()) return;
-  if (!confirm('Rimuovere questo dipendente?')) return;
-  saveDipendenti(loadDipendenti().filter(function(d){ return d.email!==email; }));
+  var list=loadDipendenti(), d=list.filter(function(x){ return x.email===email; })[0]; if(!d) return;
+  if (!confirm('Segnare '+(d.nome||email)+' come non pi\u00f9 in servizio?\n\nLe sue timbrature e i riepiloghi restano come sono. Non comparir\u00e0 pi\u00f9 negli elenchi dei dipendenti attivi. Puoi riattivarlo quando vuoi.')) return;
+  d.cessato=true; d.cessatoTs=Date.now(); d.updatedAt=Date.now();
+  try{ d.cessatoDa=((typeof _currentUserEmail!=='undefined'&&_currentUserEmail)||''); }catch(e){}
+  saveDipendenti(list);
+  try{ if(typeof dipendentiSupaUpsert==='function') dipendentiSupaUpsert(d); }catch(e){}
+  presenzeRenderDipendentiAdmin();
+  if(typeof tcToastNew==='function') tcToastNew((d.nome||email)+': non pi\u00f9 in servizio', true);
+}
+function presenzeRiattivaDipendente(email) {
+  if (!isAdmin()) return;
+  var list=loadDipendenti(), d=list.filter(function(x){ return x.email===email; })[0]; if(!d) return;
+  if (!confirm('Riattivare '+(d.nome||email)+'?')) return;
+  delete d.cessato; delete d.cessatoTs; delete d.cessatoDa; d.updatedAt=Date.now();
+  saveDipendenti(list);
+  try{ if(typeof dipendentiSupaUpsert==='function') dipendentiSupaUpsert(d); }catch(e){}
   presenzeRenderDipendentiAdmin();
 }
+function dipAttivi(){ return loadDipendenti().filter(function(d){ return d && !d.cessato; }); }
 
 function presenzeRenderDipendentiAdmin() {
   var el = document.getElementById('presenze-dipendenti-list');
   if (!el) return;
-  var list = loadDipendenti();
+  var tutti = loadDipendenti(), list = tutti.filter(function(d){ return !d.cessato; }), cessati = tutti.filter(function(d){ return d.cessato; });
+  var htmlCessati = cessati.length ? ('<details style="margin-top:6px;"><summary style="cursor:pointer;font-size:13px;font-weight:700;color:var(--gray);">Non pi\u00f9 in servizio ('+cessati.length+') \u00b7 le timbrature restano</summary>'
+    +cessati.map(function(d){ return '<div style="display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid #eee;font-size:13px;color:#64748b;"><span style="flex:1;"><b>'+d.nome+'</b> \u00b7 '+d.email+(d.cessatoTs?(' \u00b7 dal '+new Date(d.cessatoTs).toLocaleDateString('it-IT')):'')+'</span><button data-riattiva="'+d.email+'" style="background:none;border:1px solid var(--blue);color:var(--blue);padding:3px 8px;font-size:11px;cursor:pointer;">Riattiva</button></div>'; }).join('')+'</details>') : '';
   if (!list.length) {
-    el.innerHTML = '<div style="font-size:13px;color:var(--gray);">Nessun dipendente aggiunto.</div>';
+    el.innerHTML = '<div style="font-size:13px;color:var(--gray);">Nessun dipendente aggiunto.</div>'+htmlCessati;
+    el.querySelectorAll('[data-riattiva]').forEach(function(btn){ btn.addEventListener('click', function(){ presenzeRiattivaDipendente(btn.getAttribute('data-riattiva')); }); });
     return;
   }
   var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:8px;">';
@@ -12219,13 +12280,16 @@ function presenzeRenderDipendentiAdmin() {
       +'<td style="padding:8px;font-weight:600;">'+d.nome+'</td>'
       +'<td style="padding:8px;color:var(--gray);">'+d.email+'</td>'
       +'<td style="padding:8px;"><span style="background:#f0f7ff;color:var(--blue);padding:2px 8px;font-size:11px;font-weight:700;">'+d.ruolo.toUpperCase()+'</span></td>'
-      +'<td style="padding:8px;"><button data-email="'+d.email+'" style="background:none;border:1px solid var(--red);color:var(--red);padding:3px 8px;font-size:11px;cursor:pointer;">Rimuovi</button></td>'
+      +'<td style="padding:8px;"><button data-email="'+d.email+'" style="background:none;border:1px solid var(--red);color:var(--red);padding:3px 8px;font-size:11px;cursor:pointer;">Non pi\u00f9 in servizio</button></td>'
       +'</tr>';
   });
-  html += '</table>';
+  html += '</table>'+htmlCessati;
   el.innerHTML = html;
   el.querySelectorAll('[data-email]').forEach(function(btn){
     btn.addEventListener('click', function(){ presenzeRimuoviDipendente(btn.getAttribute('data-email')); });
+  });
+  el.querySelectorAll('[data-riattiva]').forEach(function(btn){
+    btn.addEventListener('click', function(){ presenzeRiattivaDipendente(btn.getAttribute('data-riattiva')); });
   });
 }
 
@@ -17858,7 +17922,7 @@ function presenzeRenderTabella() {
   if(!el)return;
   // Sezione forzatura — sempre visibile anche senza presenze
   function buildForzaturaBox() {
-    var dipList = loadDipendenti();
+    var dipList = loadDipendenti().filter(function(x){ return !x.cessato; });
     if (!dipList.length) return '';
     var oggi2 = new Date().toISOString().split('T')[0];
     var box = '<tr><td colspan="7" style="padding:12px;background:#f0f7ff;border-top:2px solid var(--blue);">'
@@ -28227,6 +28291,146 @@ function mzVaiSez(k){
     b.style.background=on?'#1a4fa0':'#fff'; b.style.color=on?'#fff':'#334155'; b.style.borderColor=on?'#1a4fa0':'#cbd5e1'; });
   var sc=document.getElementById('mz-scroll'); if(sc) sc.scrollTop=0;
 }
+
+/* ===== CONTO VENDITA (23/12/2026, Davide) =====
+   Per le auto che restano intestate al privato fino alla vendita: Europa
+   Auto le vende per suo conto (mandato a vendere). Il contratto e' una
+   compravendita tra privati con Europa Auto intermediaria, nello stato in
+   cui si trova, visto e piaciuto.
+   Solo per auto che NON sono nostre: niente permuta, niente prezzo di
+   acquisto. Un'auto entrata in permuta o comprata e' intestata a noi e
+   il venditore siamo noi: li' il conto vendita non si puo' attivare.
+   Dati sull'auto: a.contoVendita = { proprietario:{nome,cognome,cf,
+   residenza}, mandatoTs, provvigione, ts, da }. */
+function cvdNostra(a){
+  if(!a) return 'auto non trovata';
+  if(a.provenienza==='permuta' || a.origine==='permuta' || a.permutaContrattoId) return 'l\u2019auto \u00e8 entrata in permuta: \u00e8 intestata a Europa Auto';
+  if(parseFloat(String(a.prezzoAcq||'').replace(',','.'))>0) return 'l\u2019auto ha un prezzo di acquisto: \u00e8 stata comprata da Europa Auto';
+  return '';
+}
+function cvdEsc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function cvdBottoni(a){
+  if(!a) return '';
+  var st='margin-top:8px;width:100%;padding:10px;border-radius:9px;font-family:inherit;font-size:14px;font-weight:700;cursor:pointer;';
+  if(a.contoVendita && !cvdNostra(a))
+    return '<button onclick="cvdContratto(\''+a.id+'\')" style="'+st+'border:1px solid #f59e0b;background:#fffbeb;color:#92400e;">\uD83E\uDD1D Contratto conto vendita</button>'
+      +'<button onclick="cvdMandato(\''+a.id+'\')" style="'+st+'border:1px solid #cbd5e1;background:#fff;color:#334155;">\uD83D\uDCC4 Mandato a vendere (da far firmare al proprietario)</button>';
+  if(cvdNostra(a)) return '';
+  return '<button onclick="cvdAttiva(\''+a.id+'\')" style="'+st+'border:1px dashed #f59e0b;background:#fff;color:#92400e;">\uD83E\uDD1D Auto in conto vendita (intestata al proprietario)</button>';
+}
+function cvdModale(titolo, corpo){
+  var m=document.getElementById('cvd-mod'); if(m) m.remove();
+  m=document.createElement('div'); m.id='cvd-mod';
+  m.style.cssText='position:fixed;inset:0;z-index:100090;background:rgba(15,23,42,.55);display:flex;align-items:flex-start;justify-content:center;padding:4vh 10px;overflow:auto;';
+  m.innerHTML='<div style="background:#fff;border-radius:14px;max-width:560px;width:100%;padding:18px 18px 16px;font-family:inherit;">'
+    +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;"><b style="font-size:16px;">'+titolo+'</b><button onclick="document.getElementById(\'cvd-mod\').remove()" style="border:none;background:none;font-size:18px;cursor:pointer;">\u2715</button></div>'+corpo+'</div>';
+  document.body.appendChild(m);
+}
+function cvdCampo(id, et, val, ph){ return '<label style="display:block;font-size:12px;font-weight:700;color:#475569;margin:8px 0 3px;">'+et+'</label><input id="'+id+'" value="'+cvdEsc(val||'')+'" placeholder="'+cvdEsc(ph||'')+'" style="width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;font-size:14px;">'; }
+function cvdVal(id){ var e=document.getElementById(id); return e?String(e.value||'').trim():''; }
+function cvdAttiva(id){
+  var a=mzById(id); var no=cvdNostra(a);
+  if(no){ alert('Il conto vendita non si pu\u00f2 attivare: '+no+'. Il venditore \u00e8 Europa Auto.'); return; }
+  var p=(a.contoVendita&&a.contoVendita.proprietario)||{};
+  cvdModale('\uD83E\uDD1D Auto in conto vendita',
+    '<div style="font-size:13px;color:#475569;line-height:1.5;margin-bottom:6px;">L\u2019auto resta intestata al proprietario fino alla vendita. Europa Auto la vende per suo conto, con il mandato a vendere firmato da lui.</div>'
+    +cvdCampo('cvd_nome','Nome del proprietario',p.nome)+cvdCampo('cvd_cognome','Cognome',p.cognome)+cvdCampo('cvd_cf','Codice fiscale',p.cf)
+    +cvdCampo('cvd_res','Residenza (via, numero, CAP, comune)',p.residenza)
+    +cvdCampo('cvd_prov','Provvigione o compenso per Europa Auto (\u20ac, facoltativo)',a.contoVendita&&a.contoVendita.provvigione,'es. 500')
+    +'<label style="display:flex;gap:8px;align-items:flex-start;margin-top:12px;font-size:13px;line-height:1.45;"><input type="checkbox" id="cvd_ok" style="margin-top:3px;"> <span>Confermo che l\u2019auto <b>\u00e8 intestata al proprietario</b> qui sopra e <b>non \u00e8 stata venduta, ceduta o data in permuta</b> a Europa Auto.</span></label>'
+    +'<button onclick="cvdSalva(\''+id+'\')" style="margin-top:14px;width:100%;padding:11px;border-radius:9px;border:none;background:#1a4fa0;color:#fff;font-family:inherit;font-weight:800;font-size:14px;cursor:pointer;">Salva</button>'
+    +(a.contoVendita?'<button onclick="cvdTogli(\''+id+'\')" style="margin-top:8px;width:100%;padding:9px;border-radius:9px;border:1px solid #fecaca;background:#fff;color:#dc2626;font-family:inherit;font-weight:700;cursor:pointer;">Non \u00e8 pi\u00f9 in conto vendita</button>':''));
+}
+function cvdSalva(id){
+  var list=mzLoad(), i=list.findIndex(function(x){ return x.id===id; }); if(i<0) return;
+  var no=cvdNostra(list[i]); if(no){ alert('Il conto vendita non si pu\u00f2 attivare: '+no+'.'); return; }
+  var nome=cvdVal('cvd_nome'), cog=cvdVal('cvd_cognome'), cf=cvdVal('cvd_cf').toUpperCase(), res=cvdVal('cvd_res');
+  if(!nome || !cog || !res){ alert('Servono nome, cognome e residenza del proprietario.'); return; }
+  if(!/^[A-Z0-9]{11,16}$/.test(cf)){ alert('Controlla il codice fiscale del proprietario.'); return; }
+  if(!(document.getElementById('cvd_ok')||{}).checked){ alert('Spunta la conferma: l\u2019auto deve essere intestata al proprietario.'); return; }
+  var prov=parseFloat(cvdVal('cvd_prov').replace(',','.'));
+  list[i].contoVendita={ proprietario:{ nome:nome, cognome:cog, cf:cf, residenza:res }, provvigione:isNaN(prov)?null:prov, ts:(list[i].contoVendita&&list[i].contoVendita.ts)||Date.now(), da:((typeof _currentUserEmail!=='undefined'&&_currentUserEmail)||''), aggiornato:Date.now() };
+  list[i].updatedAt=Date.now();
+  mzSave(list); try{ if(typeof mzSaveOra==='function') mzSaveOra(); }catch(e){}
+  var m=document.getElementById('cvd-mod'); if(m) m.remove();
+  try{ mzForm(id); }catch(e){}
+  if(typeof tcToastNew==='function') tcToastNew('\uD83E\uDD1D Conto vendita attivato', true);
+}
+function cvdTogli(id){
+  if(!confirm('Togli il conto vendita da questa auto?')) return;
+  var list=mzLoad(), i=list.findIndex(function(x){ return x.id===id; }); if(i<0) return;
+  delete list[i].contoVendita; list[i].updatedAt=Date.now(); mzSave(list); try{ if(typeof mzSaveOra==='function') mzSaveOra(); }catch(e){}
+  var m=document.getElementById('cvd-mod'); if(m) m.remove(); try{ mzForm(id); }catch(e){}
+}
+function cvdVeicoloHtml(a){
+  var E=cvdEsc, r=function(k,v){ return v?('<tr><td style="padding:3px 8px 3px 0;color:#555;white-space:nowrap;">'+k+'</td><td style="padding:3px 0;"><b>'+E(v)+'</b></td></tr>'):''; };
+  return '<table style="border-collapse:collapse;font-size:13px;margin:6px 0 10px;">'
+    +r('Marca e modello', [a.marca,a.modello,a.allestimento].filter(Boolean).join(' '))+r('Targa', a.targa)+r('Telaio', a.telaio)
+    +r('Prima immatricolazione', a.dataImm?String(a.dataImm).split('-').reverse().join('/'):a.anno)+r('Chilometri dichiarati', a.km?(Number(String(a.km).replace(/\D/g,'')).toLocaleString('it-IT')+' km'):'')
+    +r('Alimentazione', a.alimentazione)+r('Colore', a.colore)+'</table>';
+}
+function cvdStampa(html, titolo){
+  var pa=document.getElementById('sin-print'); if(!pa){ pa=document.createElement('div'); pa.id='sin-print'; document.body.appendChild(pa); }
+  pa.innerHTML='<div style="font-family:Arial,Helvetica,sans-serif;color:#000;max-width:760px;margin:0 auto;padding:22px;font-size:13px;line-height:1.55;">'+html+'</div>';
+  pa.style.display='block'; document.body.classList.add('sin-printing');
+  setTimeout(function(){ if(typeof sinPrintNome==='function') sinPrintNome(titolo); else try{ window.print(); }catch(e){} }, 200);
+  setTimeout(function(){ pa.style.display='none'; document.body.classList.remove('sin-printing'); }, 1500);
+}
+var CVD_EA='Europa Auto S.r.l., con sede in Paderno Dugnano (MI), Via Nigra 4';
+function cvdFirme(l){ return '<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin-top:46px;">'+l.map(function(x){ return '<div style="text-align:center;flex:1;">'+x+'<br><br><br>______________________</div>'; }).join('')+'</div>'; }
+function cvdOggi(){ var d=new Date(); return ('0'+d.getDate()).slice(-2)+'/'+('0'+(d.getMonth()+1)).slice(-2)+'/'+d.getFullYear(); }
+/* mandato a vendere: lo firma il proprietario quando lascia l'auto */
+function cvdMandato(id){
+  var a=mzById(id); if(!a || !a.contoVendita || cvdNostra(a)) return;
+  var p=a.contoVendita.proprietario, E=cvdEsc, prov=a.contoVendita.provvigione;
+  var h='<h2 style="text-align:center;font-size:18px;margin:0 0 18px;">MANDATO A VENDERE (CONTO VENDITA)</h2>'
+    +'<p>Il/La sottoscritto/a <b>'+E(p.nome+' '+p.cognome)+'</b>, codice fiscale <b>'+E(p.cf)+'</b>, residente in '+E(p.residenza)+' (di seguito \u00abil Proprietario\u00bb),</p>'
+    +'<p><b>DICHIARA</b> di essere il proprietario e intestatario del veicolo:</p>'+cvdVeicoloHtml(a)
+    +'<p>e di <b>non averlo venduto, ceduto o dato in permuta</b> a '+CVD_EA+' (di seguito \u00abl\u2019Intermediario\u00bb).</p>'
+    +'<p><b>CONFERISCE</b> all\u2019Intermediario l\u2019incarico di trovare un acquirente e di concludere la vendita del veicolo <b>in nome e per conto del Proprietario</b>, al prezzo minimo di \u20ac ______________, e di incassarne il prezzo per suo conto.</p>'
+    +'<p>Il veicolo resta di propriet\u00e0 e intestato al Proprietario fino alla vendita; il passaggio di propriet\u00e0 sar\u00e0 dal Proprietario all\u2019acquirente.</p>'
+    +'<p>Per l\u2019incarico spetta all\u2019Intermediario un compenso di \u20ac '+(prov!=null?E(String(prov).replace('.',',')):'______________')+', che sar\u00e0 trattenuto dal prezzo incassato.</p>'
+    +'<p>Il Proprietario dichiara che i chilometri, i difetti e lo stato del veicolo da lui comunicati sono veritieri, e risponde verso l\u2019acquirente come venditore. Il mandato pu\u00f2 essere revocato per iscritto finch\u00e9 il veicolo non \u00e8 venduto.</p>'
+    +'<p style="margin-top:16px;">Paderno Dugnano, '+cvdOggi()+'</p>'
+    +cvdFirme(['Il Proprietario','Europa Auto S.r.l.']);
+  cvdStampa(h, 'Mandato conto vendita '+p.cognome+(a.targa?(' '+a.targa):''));
+}
+/* contratto di vendita: dati del compratore e prezzo */
+function cvdContratto(id){
+  var a=mzById(id); if(!a || !a.contoVendita) return;
+  var no=cvdNostra(a); if(no){ alert('Il conto vendita non si pu\u00f2 usare: '+no+'.'); return; }
+  var c=a.contoVendita.compratore||{};
+  cvdModale('\uD83E\uDD1D Contratto conto vendita',
+    '<div style="font-size:13px;color:#475569;margin-bottom:4px;">Venditore: <b>'+cvdEsc(a.contoVendita.proprietario.nome+' '+a.contoVendita.proprietario.cognome)+'</b> (proprietario) \u00b7 '+cvdEsc([a.marca,a.modello].join(' '))+' '+cvdEsc(a.targa||'')+'</div>'
+    +cvdCampo('cvd_cnome','Nome del compratore',c.nome)+cvdCampo('cvd_ccog','Cognome',c.cognome)+cvdCampo('cvd_ccf','Codice fiscale',c.cf)
+    +cvdCampo('cvd_cres','Residenza',c.residenza)+cvdCampo('cvd_prezzo','Prezzo di vendita (\u20ac)',c.prezzo||a.prezzoVen)+cvdCampo('cvd_pag','Modalit\u00e0 di pagamento',c.pagamento,'es. bonifico istantaneo alla firma')
+    +'<button onclick="cvdContrattoStampa(\''+id+'\')" style="margin-top:14px;width:100%;padding:11px;border-radius:9px;border:none;background:#1a4fa0;color:#fff;font-family:inherit;font-weight:800;font-size:14px;cursor:pointer;">Stampa il contratto</button>');
+}
+function cvdContrattoStampa(id){
+  var list=mzLoad(), i=list.findIndex(function(x){ return x.id===id; }); if(i<0) return;
+  var a=list[i]; if(cvdNostra(a) || !a.contoVendita) return;
+  var c={ nome:cvdVal('cvd_cnome'), cognome:cvdVal('cvd_ccog'), cf:cvdVal('cvd_ccf').toUpperCase(), residenza:cvdVal('cvd_cres'), prezzo:cvdVal('cvd_prezzo'), pagamento:cvdVal('cvd_pag') };
+  if(!c.nome || !c.cognome || !c.residenza || !c.prezzo){ alert('Servono nome, cognome, residenza del compratore e prezzo.'); return; }
+  a.contoVendita.compratore=c; a.updatedAt=Date.now(); mzSave(list); try{ if(typeof mzSaveOra==='function') mzSaveOra(); }catch(e){}
+  var m=document.getElementById('cvd-mod'); if(m) m.remove();
+  var p=a.contoVendita.proprietario, E=cvdEsc, prezzo=parseFloat(String(c.prezzo).replace(/\./g,'').replace(',','.'));
+  var h='<h2 style="text-align:center;font-size:18px;margin:0 0 4px;">CONTRATTO DI COMPRAVENDITA DI VEICOLO USATO</h2>'
+    +'<div style="text-align:center;font-size:12px;margin-bottom:16px;">tra privati, con intermediazione (conto vendita)</div>'
+    +'<p><b>VENDITORE</b> (proprietario e intestatario del veicolo): <b>'+E(p.nome+' '+p.cognome)+'</b>, C.F. '+E(p.cf)+', residente in '+E(p.residenza)+'.</p>'
+    +'<p><b>ACQUIRENTE</b>: <b>'+E(c.nome+' '+c.cognome)+'</b>'+(c.cf?(', C.F. '+E(c.cf)):'')+', residente in '+E(c.residenza)+'.</p>'
+    +'<p><b>INTERMEDIARIO</b>: '+CVD_EA+', che agisce in nome e per conto del Venditore in base al mandato a vendere del '+(a.contoVendita.ts?new Date(a.contoVendita.ts).toLocaleDateString('it-IT'):'__________')+', e non \u00e8 parte della vendita.</p>'
+    +'<p><b>VEICOLO</b></p>'+cvdVeicoloHtml(a)
+    +'<p><b>1. Prezzo.</b> Il prezzo \u00e8 di <b>\u20ac '+(isNaN(prezzo)?E(c.prezzo):prezzo.toLocaleString('it-IT',{minimumFractionDigits:2}))+'</b>, pagamento: '+E(c.pagamento||'____________________')+'. L\u2019Intermediario lo incassa per conto del Venditore.</p>'
+    +'<p><b>2. Stato del veicolo.</b> Il veicolo \u00e8 usato, ha i chilometri indicati sopra e viene venduto <b>nello stato di fatto in cui si trova, visto e piaciuto</b>. L\u2019Acquirente dichiara di averlo esaminato e provato, anche con persona di sua fiducia, e di accettarne lo stato d\u2019uso e l\u2019usura dovuti all\u2019et\u00e0 e ai chilometri.</p>'
+    +'<p><b>3. Garanzia.</b> La vendita \u00e8 tra privati. Le parti escludono la garanzia per i vizi del veicolo (art. 1490, comma 2, c.c.), salvo i vizi taciuti in mala fede dal Venditore. Non si applica la garanzia del Codice del Consumo, perch\u00e9 il Venditore non \u00e8 un professionista. L\u2019Intermediario non presta alcuna garanzia sul veicolo.</p>'
+    +'<p><b>4. Passaggio di propriet\u00e0.</b> Il passaggio di propriet\u00e0 avviene dal Venditore all\u2019Acquirente, con spese a carico dell\u2019Acquirente. Il veicolo si consegna dopo il pagamento del prezzo e la firma dell\u2019atto di vendita.</p>'
+    +'<p><b>5. Altro.</b> Dalla consegna l\u2019Acquirente risponde del veicolo (multe, assicurazione, danni). Per quanto non scritto valgono le norme del codice civile sulla vendita.</p>'
+    +'<p style="margin-top:14px;">Paderno Dugnano, '+cvdOggi()+'</p>'
+    +cvdFirme(['Il Venditore','L\u2019Acquirente','L\u2019Intermediario<br>Europa Auto S.r.l.'])
+    +'<p style="margin-top:22px;font-size:12px;">Ai sensi degli artt. 1341 e 1342 c.c. l\u2019Acquirente approva espressamente i punti 2 (stato del veicolo, visto e piaciuto) e 3 (esclusione della garanzia).</p>'
+    +cvdFirme(['L\u2019Acquirente']);
+  cvdStampa(h, 'Contratto conto vendita '+c.cognome+(a.targa?(' '+a.targa):''));
+}
 function mzForm(id){
 
   var a = id ? mzById(id) : null;
@@ -28512,6 +28716,8 @@ function mzForm(id){
      lo stesso posto, in un riquadro gia' lungo. */
   if(a && typeof isAdmin==='function' && isAdmin()) h+='<button onclick="mzDuplica(\''+a.id+'\')" style="margin-top:8px;width:100%;padding:10px;border-radius:9px;border:1px solid #c4b5fd;background:#faf5ff;color:#6d28d9;font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;">\uD83D\uDCC4 Duplica questo veicolo</button>';
   if(a) h+='<button onclick="onSchedaEsporre(\''+a.id+'\')" style="margin-top:8px;width:100%;padding:10px;border-radius:9px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-family:inherit;font-weight:700;font-size:13px;cursor:pointer;">\uD83D\uDDA8\uFE0F Scheda da esporre sull\u2019auto</button>';
+  /* 23/12/2026: conto vendita, solo per auto intestate al proprietario */
+  if(a && typeof isAdmin==='function' && isAdmin()) h+=cvdBottoni(a);
   if(a) h+='<button onclick="mzElimina(\''+a.id+'\')" style="margin-top:8px;width:100%;padding:10px;border-radius:9px;border:1px solid #fecaca;background:#fff;color:#dc2626;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer;">🗑 Elimina</button>';
   h+='</div></div>';
   var m=document.getElementById('mz-modal');
@@ -31710,7 +31916,7 @@ function cvRecuperaAnagrafica(cv){
 function cvForm(id, fromVend){
   var c = id ? cvById(id) : null;
   try{ if(c) eaPostoSalva('cv', c.id, {fromVend:!!fromVend}); }catch(e){}
-  _cv = c ? JSON.parse(JSON.stringify(c)) : { id:'cv_'+Date.now(), createdAt:Date.now(), data:cvOggi(), venditore:(typeof _currentUserName!=='undefined'&&_currentUserName)||'Rudy Scropetta', cliente:{}, garanziaMesi:'12', assicDettaglio:CV_ASSIC_DEF, assicMesi:'', permutaNote:CV_PERMUTA_DEF, costiExtra:[], pagamenti:[{tipo:'Caparra',metodo:'Bonifico',importo:'',note:''},{tipo:'1\u00aa integrazione caparra',metodo:'Bonifico',importo:'',note:''},{tipo:'Saldo',metodo:'Bonifico',importo:'',note:''}] };
+  _cv = c ? JSON.parse(JSON.stringify(c)) : { id:'cv_'+Date.now(), createdAt:Date.now(), data:cvOggi(), creatoDaEmail:((typeof _currentUserEmail!=='undefined'&&_currentUserEmail)||''), creatoDaRuolo:((typeof getCurrentRole==='function'&&getCurrentRole())||''), venditore:(typeof _currentUserName!=='undefined'&&_currentUserName)||'Rudy Scropetta', cliente:{}, garanziaMesi:'12', assicDettaglio:CV_ASSIC_DEF, assicMesi:'', permutaNote:CV_PERMUTA_DEF, costiExtra:[], pagamenti:[{tipo:'Caparra',metodo:'Bonifico',importo:'',note:''},{tipo:'1\u00aa integrazione caparra',metodo:'Bonifico',importo:'',note:''},{tipo:'Saldo',metodo:'Bonifico',importo:'',note:''}] };
   cvRecuperaAnagrafica(_cv);
   /* Da Vendite i non amministratori vedono la versione ridotta del contratto.
      La contabilita' invece lavora sulla pratica intera: fatturazione, dati
@@ -35633,6 +35839,8 @@ function cvTrasformaContrattoFinale(){
     return;
   }
   _cv.isContratto=true; _cv.contrattoTs=Date.now(); _cv.statoVendita='in_attesa_pagamento'; _cv.clausolaVincoli=true;
+  /* 23/12/2026: chi ha fatto il contratto (per la provvigione) */
+  try{ _cv.contrattoDaEmail=((typeof _currentUserEmail!=='undefined'&&_currentUserEmail)||''); _cv.contrattoDaRuolo=((typeof getCurrentRole==='function'&&getCurrentRole())||''); }catch(e){}
   try{ cvLogRegistra(_pr, _cv, 'proposta'); }catch(e){}
   try{ cvAvvisaEsteraContabilita(_cv); }catch(e){}
   try{ if(typeof pProvvAuto==='function') pProvvAuto(_cv); }catch(e){}
@@ -48210,7 +48418,7 @@ function cvVendCard(cv){
           hRec+='<span style="font-size:11.5px;color:#94a3b8;">non ancora richiesta</span>';
         } else {
           hRec+='<select onclick="event.stopPropagation()" style="flex:0 1 210px;min-width:140px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:7px;font-family:inherit;font-size:12px;background:#fff;color:#0f172a;">'
-              +Object.keys(CV_REC_TIPI).map(function(k){ return '<option value="'+k+'"'+(k==='service'?' selected':'')+'>'+CV_REC_TIPI[k].etichetta+'</option>'; }).join('')
+              +['nessuno','service','amazon'].map(function(k){ return '<option value="'+k+'"'+(k==='nessuno'?' selected':'')+'>'+CV_REC_TIPI[k].etichetta+'</option>'; }).join('')   /* 23/12/2026: di base senza buono */
             +'</select>'
             +'<button onclick="event.stopPropagation();cvRecMail(\''+cv.id+'\',this.parentNode.querySelector(\'select\').value)" title="Manda per mail" style="'+bt+'border:1px solid #cbd5e1;background:#fff;color:#334155;">✉️ Mail</button>'
             +'<button onclick="event.stopPropagation();cvRecWa(\''+cv.id+'\',this.parentNode.querySelector(\'select\').value)" title="Manda su WhatsApp" style="'+bt+'border:1px solid #86efac;background:#f0fdf4;color:#166534;">💬 WhatsApp</button>';
