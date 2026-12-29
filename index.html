@@ -30482,7 +30482,93 @@ function pmiCard(cv){
       +((typeof cvVeicoloLink==='function')?cvVeicoloLink(cv):'')
       +'<div style="font-size:12px;color:#94a3b8;margin-top:2px;">Da: '+pmiEsc(nome)+(cv.autoDesc?(' \u00b7 auto acquistata '+pmiEsc(cv.autoDesc)):'')+'</div></div>'
       +'<div style="text-align:right;flex:0 0 auto;"><span style="font-size:10px;font-weight:800;padding:3px 8px;border-radius:20px;background:'+badge[1]+';color:'+badge[2]+';white-space:nowrap;">'+badge[0]+'</span><div style="font-weight:800;font-size:14px;color:#0f172a;margin-top:8px;">'+val+'</div></div>'
-      +'</div>'+azioni+'</div>';
+      +'</div>'+'<button onclick="pmiScheda(\''+cv.id+'\')" style="margin-top:10px;width:100%;padding:10px;border-radius:8px;border:1px solid #1a4fa0;background:#eff6ff;color:#1a4fa0;font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;">🔍 Apri scheda permuta (danni, km, cilindrata, potenza)</button>'+azioni+'</div>';
+}
+/* ===== SCHEDA DELLA PERMUTA (29/12/2026, Davide) =====
+   Dalla lista Permute si apre la scheda completa del veicolo prima di
+   confermarlo: dati dal contratto (km, cilindrata, potenza, ...) e, se c'e',
+   la perizia firmata dal cliente con i danni segnati. */
+function pmiTrovaPerizia(cv){
+  try{
+    var pm=cv.permuta||{}; if(typeof pmLoad!=='function') return null;
+    var L=pmLoad();
+    if(pm.periziaId){ var a=L.filter(function(p){ return p.id===pm.periziaId; })[0]; if(a) return a; }
+    var tg=String(pm.targa||'').toLowerCase().replace(/\s/g,'');
+    if(tg){ var b=L.filter(function(p){ return String(p.targa||'').toLowerCase().replace(/\s/g,'')===tg; })[0]; if(b) return b; }
+    var dal=L.filter(function(p){ return p.origineContrattoId===cv.id; })[0]; if(dal) return dal;
+    var nm=((typeof cvNomeCliente==='function')?cvNomeCliente(cv.cliente):'').toLowerCase().trim();
+    if(nm){ var c=L.filter(function(p){ return String(p.cliente||'').toLowerCase().indexOf(nm)>=0; })[0]; if(c) return c; }
+  }catch(e){}
+  return null;
+}
+function pmiScheda(cvId){
+  var cv=((typeof cvLoad==='function')?cvLoad():[]).filter(function(x){ return x.id===cvId; })[0]; if(!cv) return;
+  var pm=cv.permuta||{}, per=pmiTrovaPerizia(cv), e=pmiEsc;
+  var vuoto='<span style="color:#cbd5e1;">—</span>';
+  var num=function(v,suf){ if(v===''||v==null) return vuoto; var n=parseFloat(v); return isNaN(n)?e(v):(n.toLocaleString('it-IT')+(suf||'')); };
+  var dt=function(v){ if(!v) return vuoto; var m=String(v).match(/^(\d{4})-(\d{2})-(\d{2})/); return m?(m[3]+'/'+m[2]+'/'+m[1]):e(v); };
+  var kw=parseFloat(pm.potenza);
+  var campi=[
+    ['Km', num(pm.km||(per&&per.km),' km')],
+    ['Immatricolazione', pm.dataImm?dt(pm.dataImm):(per&&per.anno?e(per.anno):vuoto)],
+    ['Cilindrata', num(pm.cilindrata,' cc')],
+    ['Potenza', isNaN(kw)?vuoto:(kw.toLocaleString('it-IT')+' kW · '+Math.round(kw*1.35962)+' CV')],
+    ['Alimentazione', pm.alimentazione?e(pm.alimentazione):vuoto],
+    ['Cambio', pm.cambio?e(pm.cambio):vuoto],
+    ['Colore', pm.colore?e(pm.colore):vuoto],
+    ['Doppia chiave', pm.doppiaChiave?'Sì':(per&&per.chiavi?e(per.chiavi):'No')],
+    ['Prezzo di acquisto', pm.prezzoAcq?('€ '+num(pm.prezzoAcq)):vuoto],
+    ['Valutazione perizia', (per&&per.valutazione)?('€ '+e(per.valutazione)):vuoto]
+  ];
+  if(per){
+    campi.push(['N. proprietari', per.proprietari?e(per.proprietari):vuoto]);
+    campi.push(['% gomme', per.gomme?e(per.gomme):vuoto]);
+    campi.push(['Revisione', per.revisione?e(per.revisione):vuoto]);
+    campi.push(['Bollo', per.bollo?e(per.bollo):vuoto]);
+  }
+  var griglia='<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;">'
+    +campi.map(function(c){ return '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:9px;padding:8px 10px;"><div style="font-size:10px;font-weight:800;color:#64748b;text-transform:uppercase;">'+c[0]+'</div><div style="font-size:14px;font-weight:700;color:#0f172a;margin-top:2px;">'+c[1]+'</div></div>'; }).join('')
+    +'</div>';
+  /* difetti dichiarati nel contratto */
+  var dif='<div style="margin-top:14px;font-size:11px;font-weight:800;color:#64748b;text-transform:uppercase;">Difetti dichiarati nel contratto</div>'
+    +(pm.privaDifetti && !String(pm.difetti||'').trim()
+      ? '<div style="font-size:13px;color:#166534;margin-top:4px;">Dichiarata priva di difetti</div>'
+      : (String(pm.difetti||'').trim()
+        ? '<div style="font-size:13px;color:#0f172a;margin-top:4px;white-space:pre-wrap;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;padding:8px 10px;">'+e(pm.difetti)+'</div>'
+        : '<div style="font-size:13px;color:#94a3b8;margin-top:4px;">Nessuna dichiarazione</div>'));
+  /* danni segnati in perizia */
+  var pins=(per&&per.pins)||[];
+  var danni='<div style="margin-top:14px;font-size:11px;font-weight:800;color:#64748b;text-transform:uppercase;">Danni segnati in perizia</div>'
+    +(!per ? '<div style="font-size:13px;color:#94a3b8;margin-top:4px;">Nessuna perizia collegata a questa permuta</div>'
+      : (pins.length
+        ? '<ol style="margin:6px 0 0 0;padding-left:22px;font-size:13px;color:#0f172a;">'+pins.map(function(x){ var z=x.zona||x.area||x.parte||''; return '<li style="margin-bottom:3px;">'+(e(x.desc||x.nota||x.descrizione||'')||'(senza descrizione)')+(z?(' <span style="color:#9a3412;">('+e(z)+')</span>'):'')+(x.visto?(' <i style="color:#64748b;">— '+(x.visto==='Sì'?'già visto col venditore':'segnalato dal cliente')+'</i>'):'')+'</li>'; }).join('')+'</ol>'
+        : '<div style="font-size:13px;color:#166534;margin-top:4px;">Nessun danno segnato</div>'));
+  var firma=per ? ('<div style="margin-top:10px;font-size:12px;color:'+(per.firmatoDalCliente||per.firma?'#166534':'#b45309')+';font-weight:700;">'+(per.firmatoDalCliente||per.firma?('✍️ Perizia firmata dal cliente'+(per.dataFirma?(' il '+e(per.dataFirma)):'')):'⚠️ Perizia non ancora firmata')+'</div>') : '';
+  var bottoni='<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px;">'
+    +(per?'<button onclick="pmiSchedaPerizia(\''+cv.id+'\')" style="flex:1;min-width:150px;padding:11px;border-radius:8px;border:1px solid #1a4fa0;background:#fff;color:#1a4fa0;font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;">📄 Perizia completa</button>':'')
+    +'<button onclick="pmiSchedaChiudi()" style="flex:1;min-width:120px;padding:11px;border-radius:8px;border:none;background:#1a4fa0;color:#fff;font-family:inherit;font-weight:800;font-size:13px;cursor:pointer;">Chiudi</button></div>';
+  var nome=((typeof cvNomeCliente==='function')?cvNomeCliente(cv.cliente):'').trim()||'Cliente';
+  var h='<div onclick="event.stopPropagation()" style="max-width:640px;margin:0 auto;background:#fff;border-radius:14px;padding:16px;box-shadow:0 10px 40px rgba(0,0,0,.3);">'
+    +'<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:12px;"><div style="min-width:0;"><div style="font-weight:800;font-size:17px;color:#0f172a;">🚗 '+e(pm.modello||'Veicolo permuta')
+    +(pm.targa?(' <span style="display:inline-block;margin-left:4px;padding:1px 7px;border:1.5px solid #0f172a;border-radius:5px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;letter-spacing:.06em;">'+e(String(pm.targa).toUpperCase())+'</span>'):'')
+    +'</div><div style="font-size:12px;color:#94a3b8;margin-top:2px;">Da: '+e(nome)+(cv.autoDesc?(' · auto acquistata '+e(cv.autoDesc)):'')+'</div></div>'
+    +'<button onclick="pmiSchedaChiudi()" style="border:none;background:#f1f5f9;border-radius:8px;width:34px;height:34px;font-size:18px;cursor:pointer;flex:0 0 auto;">✕</button></div>'
+    +griglia+dif+danni+firma+bottoni+'</div>';
+  var m=document.getElementById('pmi-scheda');
+  if(!m){ m=document.createElement('div'); m.id='pmi-scheda'; m.onclick=pmiSchedaChiudi;
+    m.style.cssText='position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:10050;overflow-y:auto;padding:16px 10px;box-sizing:border-box;';
+    document.body.appendChild(m); }
+  m.innerHTML=h; m.style.display='block';
+}
+function pmiSchedaChiudi(){ var m=document.getElementById('pmi-scheda'); if(m){ m.style.display='none'; m.innerHTML=''; } }
+function pmiSchedaPerizia(cvId){
+  var cv=((typeof cvLoad==='function')?cvLoad():[]).filter(function(x){ return x.id===cvId; })[0]; if(!cv) return;
+  var per=pmiTrovaPerizia(cv); if(!per) return;
+  var p=Object.assign({}, per, { dichiarazioni:per.dichiarazioni||{}, tagliandi:per.tagliandi||[], pins:per.pins||[] });
+  var html; try{ html=pmPeriziaFullHTML(p); }catch(err){ alert('Non riesco ad aprire la perizia: '+err.message); return; }
+  var w=window.open('', '_blank');
+  if(!w){ alert('Il browser ha bloccato la nuova finestra: consenti i popup per vedere la perizia.'); return; }
+  w.document.open(); w.document.write(html); w.document.close();
 }
 function pmiApriVeicolo(mzId){
   if(!mzId) return;
